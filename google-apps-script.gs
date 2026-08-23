@@ -20,6 +20,10 @@ function doGet(e) {
     const work = JSON.parse(request.work || '{}');
     return upsertWork_(work, request.callback);
   }
+  if (request.action === 'upsertEstimate') {
+    const estimate = JSON.parse(request.estimate || '{}');
+    return upsertEstimate_(estimate, request.estimateSheetId, request.callback);
+  }
   if (request.action === 'works') return json_({ works: readWorks_() }, request.callback);
   if (request.action === 'workLog') {
     const sheet = workLogSheet_();
@@ -58,7 +62,10 @@ function doGet(e) {
 function doPost(e) {
   const request = JSON.parse((e && e.postData && e.postData.contents) || '{}');
   authorize_(request.token);
-  if (request.action === 'upsertEstimate' && request.estimate) return upsertEstimate_(request.estimate, request.estimateSheetId);
+if (request.action === 'upsertEstimate' && request.estimate) {
+  const estimate = typeof request.estimate === 'string' ? JSON.parse(request.estimate) : request.estimate;
+  return upsertEstimate_(estimate, request.estimateSheetId);
+}
   if (request.action === 'upsertWorkLog' && request.entry) return upsertWorkLog_(request.entry);
   if (request.action === 'upsertWork' && request.work) return upsertWork_(request.work);
   if (request.action !== 'upsertMaterial' || !request.material) return json_({ error: 'Unknown action' });
@@ -66,9 +73,15 @@ function doPost(e) {
 }
 
 function estimatesSpreadsheet_(requestedId) {
-  const id = String(requestedId || PropertiesService.getScriptProperties().getProperty('ESTIMATES_SPREADSHEET_ID') || '').trim();
+  const id = sheetId_(requestedId || PropertiesService.getScriptProperties().getProperty('ESTIMATES_SPREADSHEET_ID'));
   if (!id) throw new Error('Set estimate spreadsheet ID in application Settings');
   return SpreadsheetApp.openById(id);
+}
+
+function sheetId_(value) {
+  const text = String(value || '').trim();
+  const match = text.match(/\/d\/([A-Za-z0-9_-]+)/);
+  return match ? match[1] : text;
 }
 
 function ensureEstimateSheet_(spreadsheet, name, headers) {
@@ -81,7 +94,7 @@ function ensureEstimateSheet_(spreadsheet, name, headers) {
   return sheet;
 }
 
-function upsertEstimate_(estimate, requestedId) {
+function upsertEstimate_(estimate, requestedId, callback) {
   const spreadsheet = estimatesSpreadsheet_(requestedId);
   const summary = ensureEstimateSheet_(spreadsheet, ESTIMATES_SHEET, [
     'ID', 'Номер сметы', 'Объект', 'Клиент', 'Адрес', 'Статус', 'Маржа по умолчанию, %',
@@ -117,7 +130,7 @@ function upsertEstimate_(estimate, requestedId) {
     number_(work.workCost), number_(work.workMargin), number_(work.workSell), JSON.stringify(work.materials || []), work.comment || '', now
   ])));
   if (rows.length) lines.getRange(lines.getLastRow() + 1, 1, rows.length, 12).setValues(rows);
-  return json_({ ok: true, id: id });
+  return json_({ ok: true, id: id }, callback);
 }
 
 function upsertMaterial_(material, callback) {
