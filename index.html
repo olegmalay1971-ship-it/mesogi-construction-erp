@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <title>MESOGI Construction ERP · v0.8.5 Build 04.4</title>
+  <title>MESOGI Construction ERP · v0.8.5 Build 04.5</title>
   <link rel="stylesheet" href="styles.css">
 <style>
   /* Compact two-line material card: no horizontal scrolling in the work form. */
@@ -97,6 +97,7 @@
 
 <div class="modal" id="workLibraryEditorModal"><div class="modal-card wide"><div class="modal-head"><div><h2 id="workLibraryEditorTitle">Новая работа</h2><p>Укажите типовой набор материалов. В каждой смете его можно будет изменить.</p></div><button data-close>×</button></div><form class="form panel-pad" id="workLibraryEditorForm"><div class="grid3"><label>Раздел<select id="libraryWorkCategory"></select></label><label>Название работы<input id="libraryWorkName" required></label><label>Единица измерения<input id="libraryWorkUnit" value="м²" required></label></div><div class="grid3"><label>Себестоимость / ед.<input id="libraryWorkCost" type="number" min="0" step="0.01" value="0"></label><label>Цена клиенту / ед.<input id="libraryWorkSell" type="number" min="0" step="0.01" value="0"></label><label>Статус<select id="libraryWorkActive"><option value="true">Активна</option><option value="false">Неактивна</option></select></label></div><div class="block"><div class="block-title">Типовой набор материалов <small>Норма указывается на 1 единицу работы</small></div><div id="workTemplateMaterials" class="template-materials"></div><button type="button" class="secondary" id="addTemplateMaterialBtn">+ Добавить материал в работу</button></div><label>Примечание<textarea id="libraryWorkNote" rows="2" placeholder="Необязательно"></textarea></label><div class="modal-actions"><button type="button" class="secondary" data-close>Отмена</button><button class="primary" type="submit" id="workLibraryEditorSubmit">Добавить работу</button></div></form></div></div>
 
+<div id="printDoc"></div>
 <div class="toast" id="toast"></div>
 <script src="app.js"></script>
 </body></html>
