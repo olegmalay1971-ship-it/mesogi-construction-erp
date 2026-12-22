@@ -46,7 +46,7 @@ const initialLibrary={
   {id:'M7',category:'Краски',manufacturer:'Vivechrom',name:'Interior Emulsion',unit:'литр',buyInc:7.20,supplierId:'S2',effectiveDate:'2026-07-01',active:true}
  ]
 };
-let state={project:{company:'ESTUDIO MISOGI',name:'Tala Villa',client:'Новый клиент',address:'Tala, Paphos',estimateNo:'EST-2026-015',defaultMargin:25},sections:[],workLog:[],library:structuredClone(initialLibrary)};
+let state={project:{company:'ESTUDIO MESOGI',name:'Tala Villa',client:'Новый клиент',address:'Tala, Paphos',estimateNo:'EST-2026-015',defaultMargin:25},sections:[],workLog:[],library:structuredClone(initialLibrary)};
 let activeSection=null,editingWorkId=null;
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const money=n=>new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(n)||0)+' €';
@@ -112,6 +112,8 @@ function restore(){
   if(s.sections){state.sections=(s.sections||[]).map(sec=>({...sec,works:(sec.works||[]).map(migrateWork)}));}
   if(Array.isArray(s.workLog))state.workLog=s.workLog;
   if(s.project)state.project={...state.project,...s.project};
+  // Прежняя опечатка в названии компании, сохранённая в браузере.
+  if(state.project.company==='ESTUDIO MI'+'SOGI')state.project.company='ESTUDIO MESOGI';
   // Сохраняем карточки работ вместе с их типовыми наборами материалов.
   // Google остаётся источником названий и цен, а этот снимок хранит составы работ.
   if(s.library?.works){
