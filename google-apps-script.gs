@@ -6,10 +6,25 @@
 const MATERIALS_SHEET = 'Материалы';
 const WORK_LOG_SHEET = 'Журнал работ';
 const WORKS_SHEET = 'Работы';
+const MATERIAL_USE_SHEET = 'Расход материалов';
+const WORK_DONE_SHEET = 'Выполненные работы';
 const ESTIMATES_SHEET = 'Сметы';
 const ESTIMATE_LINES_SHEET = 'Строки смет';
 
-function doGet(e) {
+// Записи идут по одной: два телефона, вышедшие в сеть вместе, не затрут строки друг друга.
+function doGet(e) { return handle_(e, handleGet_); }
+function doPost(e) { return handle_(e, handlePost_); }
+function handle_(e, handler) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    const response = handler(e);
+    SpreadsheetApp.flush();
+    return response;
+  } finally { lock.releaseLock(); }
+}
+
+function handleGet_(e) {
   const request = e && e.parameter ? e.parameter : {};
   authorize_(request.token);
   if (request.action === 'upsertMaterial') {
@@ -35,6 +50,8 @@ function doGet(e) {
     }));
     return json_({ updatedAt: new Date().toISOString(), entries: entries }, request.callback);
   }
+  if (request.action === 'materialUse') return json_({ entries: readQuantityLog_(MATERIAL_USE_SHEET, 'material') }, request.callback);
+  if (request.action === 'workDone') return json_({ entries: readQuantityLog_(WORK_DONE_SHEET, 'work') }, request.callback);
   if (request.action !== 'materials') return json_({ error: 'Unknown action' }, request.callback);
 
   const sheet = materialsSheet_();
@@ -59,7 +76,7 @@ function doGet(e) {
   return json_({ updatedAt: new Date().toISOString(), headers: headers, materials: materials }, request.callback);
 }
 
-function doPost(e) {
+function handlePost_(e) {
   const request = JSON.parse((e && e.postData && e.postData.contents) || '{}');
   authorize_(request.token);
 if (request.action === 'upsertEstimate' && request.estimate) {
@@ -67,6 +84,8 @@ if (request.action === 'upsertEstimate' && request.estimate) {
   return upsertEstimate_(estimate, request.estimateSheetId);
 }
   if (request.action === 'upsertWorkLog' && request.entry) return upsertWorkLog_(request.entry);
+  if (request.action === 'upsertMaterialUse' && request.entry) return upsertQuantityLog_(MATERIAL_USE_SHEET, 'material', request.entry);
+  if (request.action === 'upsertWorkDone' && request.entry) return upsertQuantityLog_(WORK_DONE_SHEET, 'work', request.entry);
   if (request.action === 'upsertWork' && request.work) return upsertWork_(request.work);
   if (request.action !== 'upsertMaterial' || !request.material) return json_({ error: 'Unknown action' });
   return upsertMaterial_(request.material);
@@ -136,7 +155,7 @@ function upsertEstimate_(estimate, requestedId, callback) {
 function upsertMaterial_(material, callback) {
   const sheet = materialsSheet_();
   const suppliedId = String(material.id || '');
-  const id = /^MAT-\d+$/.test(suppliedId) ? suppliedId : nextId_(sheet);
+  const id = /^MAT-\d+$/.test(suppliedId) ? suppliedId : assignedId_('MAT', suppliedId, () => nextId_(sheet));
   const last = Math.max(sheet.getLastRow(), 3);
   const ids = sheet.getRange(4, 1, Math.max(1, last - 3), 1).getValues().flat();
   const match = ids.findIndex(value => String(value) === String(id));
@@ -194,7 +213,7 @@ function readWorks_() {
 function upsertWork_(work, callback) {
   const sheet = worksSheet_();
   const suppliedId = String(work.id || '');
-  const id = /^W-\d+$/.test(suppliedId) ? suppliedId : nextWorkId_(sheet);
+  const id = /^W-\d+$/.test(suppliedId) ? suppliedId : assignedId_('W', suppliedId, () => nextWorkId_(sheet));
   const last = Math.max(sheet.getLastRow(), 4);
   const ids = sheet.getRange(5, 1, Math.max(1, last - 4), 1).getValues().flat();
   const match = ids.findIndex(value => String(value) === id);
@@ -223,6 +242,47 @@ function upsertWorkLog_(entry) {
     number_(entry.hours), entry.status || 'Выполнено', entry.note || ''
   ]]);
   return json_({ ok: true, id: id, row: row });
+}
+
+// Расход материалов и выполненные работы: одинаковые листы, создаются сами при первой записи.
+function quantityLogSheet_(name, field) {
+  const id = PropertiesService.getScriptProperties().getProperty('CATALOG_SPREADSHEET_ID');
+  if (!id) throw new Error('Set CATALOG_SPREADSHEET_ID in Script Properties');
+  return ensureEstimateSheet_(SpreadsheetApp.openById(id), name,
+    ['ID', 'Дата', 'Объект', field === 'material' ? 'Материал' : 'Работа', 'Количество', 'Ед.', 'Комментарий']);
+}
+
+function readQuantityLog_(name, field) {
+  return quantityLogSheet_(name, field).getDataRange().getValues().slice(1).filter(row => row[0]).map(row => ({
+    id: String(row[0]), date: String(row[1] || ''), object: String(row[2] || ''), [field]: String(row[3] || ''),
+    qty: number_(row[4]), unit: String(row[5] || ''), note: String(row[6] || '')
+  }));
+}
+
+function upsertQuantityLog_(name, field, entry) {
+  if (!entry.id) return json_({ error: 'Entry id is required' });
+  const sheet = quantityLogSheet_(name, field);
+  const id = String(entry.id);
+  const last = Math.max(sheet.getLastRow(), 1);
+  const ids = last > 1 ? sheet.getRange(2, 1, last - 1, 1).getValues().flat() : [];
+  const match = ids.findIndex(value => String(value) === id);
+  const row = match >= 0 ? match + 2 : last + 1;
+  sheet.getRange(row, 1, 1, 7).setValues([[
+    id, entry.date || '', entry.object || '', entry[field] || '', number_(entry.qty), entry.unit || '', entry.note || ''
+  ]]);
+  return json_({ ok: true, id: id, row: row });
+}
+
+// Повторная отправка нового материала или работы попадает в ту же строку, а не создаёт вторую.
+function assignedId_(kind, clientId, create) {
+  if (!clientId) return create();
+  const properties = PropertiesService.getScriptProperties();
+  const key = `ASSIGNED_${kind}_${clientId}`;
+  const known = properties.getProperty(key);
+  if (known) return known;
+  const id = create();
+  properties.setProperty(key, id);
+  return id;
 }
 
 function authorize_(token) {

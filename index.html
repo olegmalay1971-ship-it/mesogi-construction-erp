@@ -3,7 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <title>MESOGI Construction ERP · v0.8.5 Build 04.5</title>
+  <title>MESOGI Construction ERP · v0.8.5 Build 04.6</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#111827">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="MESOGI ERP">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="icon" href="icon-192.png">
   <link rel="stylesheet" href="styles.css">
 <style>
   /* Compact two-line material card: no horizontal scrolling in the work form. */
@@ -29,6 +35,7 @@
 
   <main class="main">
     <header class="mobile-head"><button id="menuBtn">☰</button><div><b>MESOGI</b><small>Construction ERP</small></div><span></span></header>
+    <div class="sync-line hidden" role="status"><span></span><button type="button">Отправить сейчас</button></div>
 
     <section class="page-head">
       <div><a href="#" class="back">← Назад к объектам</a><h1 id="projectTitle">Tala Villa</h1><div class="meta" id="projectMeta">EST-2026-015 · Новый клиент · Tala, Paphos</div></div>
@@ -60,7 +67,7 @@
   </main>
 </div>
 
-<nav class="bottom"><a>Главная</a><a>Объекты</a><a class="active">Сметы</a><a>Журнал</a><button id="moreBtn">Ещё</button></nav>
+<nav class="bottom"><a>Главная</a><a>Объекты</a><a class="active">Сметы</a><a id="bottomLogLink">Журнал</a><button id="moreBtn">Ещё</button></nav>
 
 <div class="modal" id="sectionModal"><div class="modal-card small"><div class="modal-head"><h2>Добавить раздел</h2><button data-close>×</button></div><div class="option-list" id="sectionOptions"></div></div></div>
 
@@ -87,7 +94,12 @@
 
 <div class="modal" id="syncSettingsModal"><div class="modal-card small"><div class="modal-head"><div><h2>Синхронизация с Google Таблицами</h2><p id="syncStatus">Подключение ещё не настроено.</p></div><button data-close>×</button></div><form class="form" id="syncSettingsForm"><label>URL Google-синхронизации<input id="syncUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec" required></label><label>Код доступа синхронизации<input id="syncToken" type="password" autocomplete="off" required></label><label>ID таблицы «MESOGI — Сметы и объекты»<input id="estimateSheetId" placeholder="Вставьте ID или ссылку на таблицу"></label><p class="meta">Код хранится только в этом браузере и не публикуется в GitHub.</p><div class="modal-actions"><button type="button" class="secondary" data-close>Отмена</button><button class="primary" type="submit">Сохранить и загрузить материалы</button></div></form></div></div>
 
-<div class="modal" id="workLogModal"><div class="modal-card wide"><div class="modal-head"><div><h2>Журнал работ</h2><p>Записи сохраняются в браузере и отправляются в Google при наличии связи.</p></div><button data-close>×</button></div><div class="panel-pad"><form class="form" id="workLogForm"><div class="grid3"><label>Дата<input id="logDate" type="date" required></label><label>Объект<input id="logObject" placeholder="Например, Tala Villa" required></label><label>Сотрудник<input id="logWorker" placeholder="Имя сотрудника" required></label></div><div class="grid3"><label>Работа<input id="logWork" placeholder="Что сделано" required></label><label>Часы<input id="logHours" type="number" min="0.25" step="0.25" value="8" required></label><label>Статус<select id="logStatus"><option>Выполнено</option><option>В работе</option><option>Ожидает</option></select></label></div><label>Комментарий<textarea id="logNote" rows="2" placeholder="Необязательно"></textarea></label><div class="modal-actions"><button class="primary" type="submit">+ Добавить запись</button></div></form><div class="table-scroll"><table class="data-table"><thead><tr><th>Дата</th><th>Объект</th><th>Сотрудник</th><th>Работа</th><th>Часы</th><th>Статус</th><th>Комментарий</th></tr></thead><tbody id="workLogBody"></tbody></table></div><div class="empty hidden" id="workLogEmpty"><b>Записей пока нет</b><span>Добавь первую запись — она появится в Google при синхронизации.</span></div></div></div></div>
+<div class="modal" id="workLogModal"><div class="modal-card wide"><div class="modal-head"><div><h2>Журнал работ</h2><p>Записи сохраняются в телефоне и уходят в Google, когда есть связь.</p></div><button data-close>×</button></div><div class="sync-line hidden" role="status"><span></span><button type="button">Отправить сейчас</button></div><div class="tabs"><button class="tab-log active" data-log="workLog">Смены</button><button class="tab-log" data-log="materialUse">Материалы</button><button class="tab-log" data-log="workDone">Работы</button></div><div class="panel-pad">
+<form class="form" id="workLogForm" data-log-form="workLog"><div class="grid3"><label>Дата<input id="logDate" type="date" required></label><label>Объект<input id="logObject" list="objectHints" placeholder="Например, Tala Villa" autocomplete="off" required></label><label>Сотрудник<input id="logWorker" list="workerHints" placeholder="Имя сотрудника" autocomplete="off" required></label></div><div class="grid3"><label>Работа<input id="logWork" list="workHints" placeholder="Что сделано" autocomplete="off" required></label><label>Часы<input id="logHours" type="number" inputmode="decimal" min="0.25" step="0.25" value="8" required></label><label>Статус<select id="logStatus"><option>Выполнено</option><option>В работе</option><option>Ожидает</option></select></label></div><label>Комментарий<textarea id="logNote" rows="2" placeholder="Необязательно"></textarea></label><div class="modal-actions"><button class="primary" type="submit">+ Добавить запись</button></div></form>
+<form class="form hidden" id="materialUseForm" data-log-form="materialUse"><div class="grid2"><label>Дата<input id="useDate" type="date" required></label><label>Объект<input id="useObject" list="objectHints" placeholder="Например, Tala Villa" autocomplete="off" required></label></div><label>Материал<input id="useMaterial" list="materialHints" placeholder="Что израсходовали" autocomplete="off" required></label><div class="grid2 keep2"><label>Количество<input id="useQty" type="number" inputmode="decimal" min="0.01" step="0.01" required></label><label>Единица<input id="useUnit" list="unitHints" placeholder="м², кг, шт" autocomplete="off" required></label></div><label>Комментарий<textarea id="useNote" rows="2" placeholder="Необязательно"></textarea></label><div class="modal-actions"><button class="primary" type="submit">+ Добавить запись</button></div></form>
+<form class="form hidden" id="workDoneForm" data-log-form="workDone"><div class="grid2"><label>Дата<input id="doneDate" type="date" required></label><label>Объект<input id="doneObject" list="objectHints" placeholder="Например, Tala Villa" autocomplete="off" required></label></div><label>Работа<input id="doneWork" list="workHints" placeholder="Что сделано" autocomplete="off" required></label><div class="grid2 keep2"><label>Объём<input id="doneQty" type="number" inputmode="decimal" min="0.01" step="0.01" required></label><label>Единица<input id="doneUnit" list="unitHints" placeholder="м², кг, шт" autocomplete="off" required></label></div><label>Комментарий<textarea id="doneNote" rows="2" placeholder="Необязательно"></textarea></label><div class="modal-actions"><button class="primary" type="submit">+ Добавить запись</button></div></form>
+<datalist id="objectHints"></datalist><datalist id="workerHints"></datalist><datalist id="materialHints"></datalist><datalist id="workHints"></datalist><datalist id="unitHints"></datalist>
+<div class="table-scroll"><table class="data-table log-table"><thead id="workLogHead"></thead><tbody id="workLogBody"></tbody></table></div><div class="empty hidden" id="workLogEmpty"><b>Записей пока нет</b><span>Добавьте первую запись, она уйдёт в Google, когда будет связь.</span></div></div></div></div>
 
 <div class="modal" id="worksLibraryModal"><div class="modal-card wide"><div class="modal-head"><div><h2>Справочник работ</h2><p>Раздел сметы → работа. Изменения влияют только на новые строки смет.</p></div><button data-close>×</button></div><div class="panel-pad"><div class="library-toolbar"><input id="worksLibrarySearch" placeholder="Поиск работы..."><button class="primary" id="addLibraryWorkBtn">+ Добавить работу</button></div><div class="table-scroll"><table class="data-table"><thead><tr><th>Раздел</th><th>Работа</th><th>Ед.</th><th>Цена клиенту</th><th>Статус</th></tr></thead><tbody id="worksLibraryBody"></tbody></table></div></div></div></div>
 

@@ -29,3 +29,29 @@
  #printDoc .sum div{display:flex;justify-content:space-between;padding:4pt 0}
  #printDoc .sum .all{border-top:1pt solid #111;font-size:14pt}
 }
+
+/* Приложение на экране телефона и работа без связи */
+.sync-line{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;margin-bottom:12px;border-radius:9px;font-size:14px;background:#fff3c4;color:#4a3b00}
+.sync-line.off{background:#1d2433;color:#fff}
+.sync-line button{min-height:40px;padding:0 14px;border:0;border-radius:8px;background:#1d2433;color:#fff;font-weight:600;white-space:nowrap}
+.modal-card>.sync-line{margin:0;border-radius:0}
+.tab-log{flex:1;border:0;background:transparent;padding:14px 10px;font-weight:650;color:var(--muted);border-bottom:2px solid transparent}
+.tab-log.active{color:var(--blue);border-color:var(--blue)}
+@media(max-width:760px){
+ body{padding-bottom:calc(64px + env(safe-area-inset-bottom))}
+ .bottom{height:calc(62px + env(safe-area-inset-bottom));padding-bottom:env(safe-area-inset-bottom)}
+ .mobile-head{padding-top:calc(13px + env(safe-area-inset-top))}
+ .toast{left:14px;right:14px;bottom:calc(76px + env(safe-area-inset-bottom));text-align:center}
+ .form input,.form select,.form textarea{font-size:16px}
+ .grid2.keep2{grid-template-columns:1fr 1fr}
+ #workLogModal{padding:0;align-items:stretch}
+ #workLogModal .modal-card{width:100%;max-height:none;border-radius:0;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
+ #workLogModal .panel-pad{padding:14px}
+ #workLogModal .form{padding:0 0 16px}
+ #workLogModal .form .primary{width:100%;min-height:48px}
+ .log-table{min-width:0}.log-table thead{display:none}
+ .log-table tr{display:block;border:1px solid var(--border);border-radius:9px;padding:8px 12px;margin-bottom:8px}
+ .log-table td,.log-table td:not(:first-child){display:flex;justify-content:space-between;gap:14px;border:0;padding:4px 0;font-size:14px;text-align:right}
+ .log-table td:empty{display:none}
+ .log-table td::before{content:attr(data-label);color:var(--muted);text-align:left}
+}
