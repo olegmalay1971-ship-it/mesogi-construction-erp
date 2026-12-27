@@ -712,3 +712,10 @@ function setPaid_(entry) {
   setCells_(table, found[0].row, { paid: 'да' });
   return rememberEntry_(entry.id, { ok: true, no: String(entry.no), row: found[0].row });
 }
+
+// Запустите один раз из редактора после обновления: Google спросит доступ к Диску, в журнале появится список найденных таблиц.
+function checkLedgers() {
+  const files = ledgerFiles_();
+  console.log('Папка: ' + ledgersFolder_().getName() + '. Таблицы: ' + files.map(f => f.title).join(', '));
+  return files.length;
+}
