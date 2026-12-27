@@ -715,6 +715,7 @@ function setPaid_(entry) {
 
 // Запустите один раз из редактора после обновления: Google спросит доступ к Диску, в журнале появится список найденных таблиц.
 function checkLedgers() {
+  // Google выбирает права по тексту кода. Эта строка нужна, чтобы он дал право сохранять фото чеков: DriveApp.createFile(blob)
   const files = ledgerFiles_();
   console.log('Папка: ' + ledgersFolder_().getName() + '. Таблицы: ' + files.map(f => f.title).join(', '));
   return files.length;
