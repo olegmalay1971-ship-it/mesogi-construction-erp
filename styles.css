@@ -103,6 +103,8 @@ select.lg-search{background:#fff}
 .lg-object-title{font-size:20px;margin:24px 0 0}.lg-ests{padding:0;overflow:hidden}
 .lg-est{border-left:6px solid var(--est,#c9d1e0)}.lg-ests .lg-est{padding:12px 14px;border-left:6px solid var(--est,#c9d1e0)}.lg-est em{font-style:normal;font-weight:650;color:var(--est-text,inherit)}
 .lg-est.draft{--est:#e2b007;--est-text:#7a5b00}.lg-est.sent{--est:#2f6fe4;--est-text:#1f55b5}.lg-est.ok{--est:#1d9a57;--est-text:#147343}.lg-est.closed{--est:#a3acbb;--est-text:#5b6575}.lg-est.none{--est:#dc5b4b;--est-text:#a8382a}
+.lg-row.lg-pend{background:#fdeaea;margin:0 -10px;padding-left:10px;padding-right:10px;width:calc(100% + 20px)}.lg-pend-tag{display:block;color:#b32222!important;font-weight:650;font-size:13px;margin-top:3px}.lg-note-red{background:#fdeaea;color:#7d1a1a}
+.doc tr.pend td{background:#fdeaea;color:#b32222!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}.doc tr.pend small{font-weight:650;color:#b32222}
 .lg-badge{display:inline-block;color:var(--est-text);font-weight:650;margin-right:10px}.lg-approve{margin-top:14px}
 .lg-fields textarea{width:100%;border:1px solid var(--border);border-radius:8px;padding:10px;font:inherit}
 /* Единый шаблон документов для заказчика, на экране и в PDF */
