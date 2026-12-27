@@ -396,15 +396,36 @@ function currentEstimate(){
  return{o,s,approved,later:approved.flatMap(x=>laterLines(x.lines)),sub:s.name,title:s.name,state:s.status==='закрыто'?'закрыта':'утверждена',markup:0,basis:BASIS_CLIENT,lines,total:num(s.estimate)};
 }
 const estBack=()=>`<button class="lg-back" data-do="estback">← ${est.back==='object'?esc(byObject(est.page)?.title):est.back==='sub'?esc(subName):'Сметы'}</button>`;
+/* Файл PDF готовим заранее, как только открыт вид для заказчика: Safari открывает и отправляет файл только сразу по нажатию. */
+let pdf={html:'',title:'',file:null,url:'',error:''};
+function pdfHtml(){
+ const title=`Смета, ${currentEstimate().title}, ${new Date().toLocaleDateString('ru-RU')}`,html=estimatePaper();
+ if(pdf.html!==html||pdf.title!==title){pdf={html,title,file:null,url:'',error:''};preparePdf(pdf)}
+ return `<div class="lg-buttons lg-pdf" id="pdfButtons">${pdfButtons()}</div>`;
+}
+function pdfButtons(){
+ if(pdf.error)return `<div class="lg-note lg-note-red">${esc(pdf.error)}</div><button class="secondary" data-do="pdfretry">Подготовить PDF ещё раз</button>`;
+ if(!pdf.file)return '<button class="primary" disabled>Готовлю PDF…</button>';
+ return `<a class="primary" href="${pdf.url}" target="_blank">Открыть PDF</a>${navigator.canShare?.({files:[pdf.file]})?'<button class="secondary" data-do="pdfshare">Отправить</button>':''}<a class="secondary" href="${pdf.url}" download="${esc(pdf.file.name)}">Скачать</a>`;
+}
+async function preparePdf(job){
+ try{job.file=await makePdf(job.html,job.title);job.url=URL.createObjectURL(job.file)}
+ catch(e){console.error(e);job.error='Файл PDF не получился. Проверьте интернет и попробуйте ещё раз.'}
+ const box=$('#pdfButtons');if(job===pdf&&box)box.innerHTML=pdfButtons();
+}
+const pdfActions={
+ pdfretry:()=>{pdf={...pdf,error:''};$('#pdfButtons').innerHTML=pdfButtons();preparePdf(pdf)},
+ pdfshare:()=>navigator.share({files:[pdf.file],title:pdf.title}).catch(e=>{if(e.name!=='AbortError'){console.error(e);toast('Не получилось отправить. Нажмите «Скачать» и приложите файл сами')}}),
+};
 function estimateHtml(){
  const c=currentEstimate();
  if(!c)return estBack()+head('Смета')+(details[est.page]?'<div class="empty"><b>Черновика больше нет</b><span>Смета утверждена или удалена. Посмотрите в списке смет.</span></div>':emptyText());
  const {o,e,lines,total}=c,priceLines=clientLines(lines),own=ownLines(lines),blank=priceLines.filter(l=>lineSum(l)===null).length,pending=e?(est.client?priceLines:lines).filter(isPending).length:blank,cost=c.basis===BASIS_COST;
  const view=`<div class="lg-choice"><button class="${est.client?'':'active'}" data-do="estview" data-v="">Для меня</button><button class="${est.client?'active':''}" data-do="estview" data-v="1">Для заказчика</button></div>`;
- const top=estBack()+head(c.title,details[o.id],est.client?'<button class="primary" data-do="print">PDF / Печать</button>':e?'<button class="primary" data-do="estline">+ Строка</button>':'')+`<p class="meta">Объект: ${esc(o.title)}${c.title===c.sub?'':`. Работа: ${esc(c.sub)}`}</p>`+view;
+ const top=estBack()+head(c.title,details[o.id],!est.client&&e?'<button class="primary" data-do="estline">+ Строка</button>':'')+`<p class="meta">Объект: ${esc(o.title)}${c.title===c.sub?'':`. Работа: ${esc(c.sub)}`}</p>`+view;
  const warn=[pending?`Красным отмечено то, что требует согласования: ${pending}.${blank?` Из них без цены для заказчика: ${blank}, в сумму они не входят.`:''}`:'',cost&&!c.markup?'Это себестоимость, наценки нет. Заказчику пока не отправляйте: впишите наценку в «Настройки сметы».':''].filter(Boolean).map(x=>`<div class="lg-note lg-note-red">${x}</div>`).join('');
- if(est.client)return top+warn+
-  `<p class="meta lg-swipe">Таблица шире экрана, двигайте её пальцем вбок. В PDF она помещается целиком.</p><div class="lg-paper-wrap"><div class="lg-paper">${estimatePaper()}</div></div>`+(e&&e.state==='черновик'?'<button class="secondary lg-wide" data-do="eststate" data-state="отправлена">Отметить: отправлена заказчику</button>':'');
+ if(est.client)return top+warn+pdfHtml()+
+  `<p class="meta lg-swipe">Таблица шире экрана, двигайте её пальцем вбок. В PDF она помещается целиком.</p><div class="lg-paper-wrap"><div class="lg-paper">${estimatePaper()}</div></div>`+(e&&e.state==='черновик'?'<button class="secondary lg-wide" data-do="eststate" data-state="отправлена">Я отправил смету, отметить</button><p class="meta">Только ставит пометку «отправлена». Сама ERP заказчику ничего не посылает.</p>':'');
  const row=([l,i])=>{const sum=lineSum(l),red=e?isPending(l):sum===null&&!isLater(l),pend=red?' lg-pend':'',text=`<div>${esc(l.name)}<small>${filled(l.qty)?`${qtyText(l.qty)} ${esc(l.unit)}`:'количество не указано'}${filled(l.price)?` × ${money(l.price)}`:''}${plainNote(l)?` · ${esc(plainNote(l))}`:''}</small>${red?pendingTag:''}</div><div class="r">${sum===null?isLater(l)?'уточняется':'<span class="lg-bad">нет цены</span>':cash(sum)}</div>`;
   return e?`<button class="lg-row lg-link${pend}" data-do="estline" data-i="${i}">${text}<i>›</i></button>`:c.state==='утверждена'?`<button class="lg-row lg-link${pend}" data-do="estwork" data-row="${l.row}">${text}<i>›</i></button>`:`<div class="lg-row${pend}">${text}</div>`};
  const groups=byKind(lines).flatMap(([kind,rooms])=>rooms.map(([room,rows])=>[room?`${kind}. ${room}`:kind,rows.filter(([l])=>!isOwn(l)&&!isLater(l))])).filter(([,rows])=>rows.length),ahead=e?bySection(lines).filter(([name])=>name===LATER_SECTION):bySection(c.later||[]),mine=bySection(lines).filter(([name])=>name===COST_SECTION),plain=round2(linesSum(priceLines)),spend=round2(linesSum(own)),noPrice=own.filter(l=>lineSum(l)===null).length;
@@ -530,7 +551,7 @@ const HELP=[
  ['Объект',['«Объекты», выберите объект. Нажмите на работу, увидите её состав и расходы.','<b>Цена заказчику.</b> Нажмите на строку внутри работы, впишите количество и цену. Пока цены нет, в смете стоит «черновик» или «нет сметы», и прибыль не считается.','<b>Готовность.</b> «Журнал работ», «Что сделано»: нажмите на работу, впишите «Готово, %». Без него промежуточный отчёт считает работу за 0%.']],
  ['Журнал работ',['Заполняется сам. <b>По дням:</b> кто, где и что делал, из записей «Рабочий день».','<b>Что сделано:</b> готовность каждой работы в процентах. Нажмите на работу, чтобы отметить.']],
  ['Цены',['<b>Цены материалов</b> и <b>Расценки работ</b> в меню слева. Нажмите на строку, впишите новую цену, «Сохранить». Она сразу уйдёт в Google Таблицу.','Готовые сметы от этого не меняются, новая цена пойдёт в следующие.']],
- ['Сметы',['<b>Открытые</b> и <b>Закрытые</b> стоят на разных вкладках. Цвет полоски: жёлтый черновик, синий отправлена, зелёный утверждена, серый закрыта, красный сметы ещё нет.','<b>Требует согласования:</b> красным выделены строки без цены и цены, которые вы ещё не согласовали. Когда согласуете, нажмите на строку, впишите цену и в поле «Цена» выберите «Согласована».','<b>Новая смета:</b> кнопка в «Сметах» или в самом объекте. Выберите работу и добавляйте строки. Работа подсказывается из «Расценок», цена подставляется сама.','<b>Отправить заказчику:</b> откройте смету, «Для заказчика», затем «PDF / Печать». Ваших расходов и заметок там нет. Накладные и плановые расходы, например 30%, стоят отдельной строкой под итогом.','<b>То, что ещё предстоит:</b> в строке, в поле «Кто видит строку», выберите «под итогом». Заказчик увидит её в блоке «Далее требуется», в сумму она не войдёт.','<b>Перечень работ:</b> напишите в названии двоеточие, например «Работа: резка, установка, покраска». В смете перечень встанет под названием.','<b>Свои расходы в смете:</b> «+ Строка», в поле «Кто видит строку» выберите «Только я». Вверху сметы увидите, сколько вам останется.','<b>Утвердить</b> нажимайте, когда заказчик согласился. До этого смета в деньги объекта не входит, после этого появится в «Должны заказчики» и в прибыли.','<b>Новый объект:</b> «Объекты», кнопка «+ Новый объект».']],
+ ['Сметы',['<b>Открытые</b> и <b>Закрытые</b> стоят на разных вкладках. Цвет полоски: жёлтый черновик, синий отправлена, зелёный утверждена, серый закрыта, красный сметы ещё нет.','<b>Требует согласования:</b> красным выделены строки без цены и цены, которые вы ещё не согласовали. Когда согласуете, нажмите на строку, впишите цену и в поле «Цена» выберите «Согласована».','<b>Новая смета:</b> кнопка в «Сметах» или в самом объекте. Выберите работу и добавляйте строки. Работа подсказывается из «Расценок», цена подставляется сама.','<b>Отправить заказчику:</b> откройте смету, «Для заказчика», затем «Открыть PDF», «Отправить» (почта, Telegram, WhatsApp) или «Скачать». Печатать можно из открытого PDF. Состояние сметы от этого не меняется, пометку «отправлена» ставите сами. Ваших расходов и заметок там нет. Накладные и плановые расходы, например 30%, стоят отдельной строкой под итогом.','<b>То, что ещё предстоит:</b> в строке, в поле «Кто видит строку», выберите «под итогом». Заказчик увидит её в блоке «Далее требуется», в сумму она не войдёт.','<b>Перечень работ:</b> напишите в названии двоеточие, например «Работа: резка, установка, покраска». В смете перечень встанет под названием.','<b>Свои расходы в смете:</b> «+ Строка», в поле «Кто видит строку» выберите «Только я». Вверху сметы увидите, сколько вам останется.','<b>Утвердить</b> нажимайте, когда заказчик согласился. До этого смета в деньги объекта не входит, после этого появится в «Должны заказчики» и в прибыли.','<b>Новый объект:</b> «Объекты», кнопка «+ Новый объект».']],
  ['Отчёты',['<b>Для меня:</b> расходы, прибыль и маржинальность. Заказчику не отправлять.','<b>Для заказчика:</b> работы, цены, готовность и оплаты, без ваших расходов.','<b>Промежуточный:</b> сколько сделано на сегодня. <b>Конечный:</b> все работы как готовые, для расчёта в конце.','В «Что включить» отметьте нужные работы. «PDF / Печать» сохранит отчёт, чтобы отправить.']],
  ['Если что-то не так',['<b>Нет интернета.</b> Вносите как обычно. Запись подождёт в телефоне и уйдёт сама, сверху будет «Ещё не в таблице».','<b>«Похоже, уже внесено».</b> ERP нашла такой же чек. Если это он, нажмите «Это повтор, удалить».','<b>Ошиблись в записи.</b> Удалить внесённое из ERP нельзя, исправьте строку в Google Таблице объекта.','<b>Цифры старые.</b> Нажмите «Обновить» справа вверху.']]
 ];
@@ -679,7 +700,7 @@ const actions={
  price:d=>{const works=d.kind==='works',x=d.id?byId(state.library[d.kind],d.id):null;works?openLibraryWorkEditor(x):openMaterialEditor(x)},
  openjournal:()=>go('journal'),journal:d=>{journal.tab=d.tab;draw()},moredays:()=>{journal.days+=14;draw()},
  progress:d=>{objectId=d.id;openEntry('work',{objectId,work:details[objectId].works.find(w=>w.row===+d.row)})},
- print:()=>{printTitle();window.print()},...estimateActions,
+ print:()=>{printTitle();window.print()},...estimateActions,...pdfActions,
  force:d=>decide(d.id,true),
  drop:d=>{const x=outbox.find(i=>i.id===d.id);if(x&&(x.state==='twin'||confirm(`Удалить запись, не внося в таблицу?\n${x.label}`)))decide(d.id,false)}
 };

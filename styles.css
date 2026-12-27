@@ -119,3 +119,4 @@ select.lg-search{background:#fff}
 
 .doc-head h1,#printDoc .doc .doc-head h1,.lg-paper .doc .doc-head h1{margin:0}.doc-head{margin-bottom:14px}.doc td small.doc-parts{display:block!important;margin-top:2px;color:#5b6575;font-weight:400}.doc-later{margin-top:22px;break-inside:avoid}.doc-later h2{font-size:16px;margin:0 0 6px}.doc-later td:first-child{width:auto;color:inherit}
 .doc tr.room td{font-weight:650;border-top:1px solid #cfd6df}.doc tr.sec,.doc tr.room{break-after:avoid}
+.lg-pdf{margin:0 0 12px}.lg-pdf a{display:inline-flex;align-items:center;justify-content:center;min-height:40px;text-decoration:none;box-sizing:border-box}
