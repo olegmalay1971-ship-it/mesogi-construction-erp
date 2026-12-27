@@ -1,4 +1,4 @@
-// Файл PDF из документа для заказчика. Берём готовый документ с экрана (docPaper в ledger.js), поэтому PDF всегда совпадает с ним.
+// Файл PDF из документа на экране: сметы (docPaper в ledger.js) или отчёта (paperHead), поэтому PDF всегда совпадает с ним.
 (()=>{
 const LIBS=['/vendor/pdfmake.min.js','/vendor/pdf-fonts.js'];
 const INK='#1d2433',GREY='#5b6575',LINE='#cfd6e2',RED='#b32222',PINK='#fdeaea',BAND='#eef1f5';
@@ -30,6 +30,32 @@ function sums(el){
  return{unbreakable:true,margin:[WIDTH*.42,12,0,0],table:{widths:['*','auto'],body:rows.map((x,i)=>[text(x.children[0]),{text:text(x.children[1]),bold:true,alignment:'right',noWrap:true}].map(c=>i===all?{...(c.text?c:{text:c}),fontSize:13,bold:true}:c))},
   layout:{hLineWidth:i=>i===all?1.5:0,hLineColor:()=>INK,vLineWidth:()=>0,paddingLeft:()=>0,paddingRight:()=>5,paddingTop:()=>4,paddingBottom:()=>4}};
 }
+// Отчёты: своя шапка и таблица, вид как на экране.
+function reportCell(td,style){
+ const parts=[...td.childNodes].map(n=>n.nodeName==='SMALL'?{text:text(n),fontSize:style.small,color:GREY}:{text:text(n)}).filter(x=>x.text);
+ return{...style,stack:parts.length?parts:[''],alignment:td.classList.contains('r')?'right':'left',noWrap:td.classList.contains('r')};
+}
+function reportTable(el){
+ const tight=el.classList.contains('tight'),pad=tight?3:5,body=[];
+ for(const tr of el.querySelectorAll('tr')){
+  const headRow=tr.parentNode.nodeName==='THEAD',row=[];
+  for(const td of tr.cells){row.push({...reportCell(td,{fontSize:tight?7:9.5,small:tight?6:8,...(headRow||tr.classList.contains('sec')?{bold:true}:{}),...(tr.classList.contains('sec')?{fillColor:BAND}:{})}),colSpan:td.colSpan});for(let i=1;i<td.colSpan;i++)row.push({})}
+  body.push(row);
+ }
+ return{table:{headerRows:1,dontBreakRows:true,widths:body[0].map((_,i)=>i?'auto':'*'),body},margin:[0,10,0,0],
+  layout:{hLineWidth:i=>i===0?0:.5,hLineColor:i=>i===1?INK:LINE,vLineWidth:()=>0,paddingLeft:()=>pad,paddingRight:()=>pad,paddingTop:()=>4,paddingBottom:()=>4}};
+}
+function reportContent(root){
+ return [...root.children].map(el=>{
+  if(el.matches('header'))return{columns:[{text:text(el.children[0]),bold:true},{text:text(el.children[1]),bold:true,alignment:'right'}]};
+  if(el.matches('h1'))return{text:text(el),fontSize:17,bold:true,margin:[0,12,0,4]};
+  if(el.matches('table'))return reportTable(el);
+  if(el.matches('.sum'))return sums(el);
+  if(el.matches('p.lg-fine'))return{text:text(el),fontSize:8.5,color:GREY,margin:[0,10,0,0]};
+  if(el.matches('p'))return{text:[...el.childNodes].map(n=>({text:n.textContent,bold:n.nodeName==='B'}))};
+  throw new Error('Неизвестная часть отчёта: '+el.nodeName);
+ });
+}
 function content(doc){
  const out=[],fine=(el,top=8)=>({text:text(el),fontSize:8.5,color:GREY,margin:[0,top,0,0]});
  for(const el of doc.children){
@@ -52,8 +78,8 @@ function content(doc){
 // Возвращает File: его можно открыть, скачать и отправить.
 window.makePdf=async(html,title)=>{
  await load();
- const box=document.createElement('template');box.innerHTML=html;
- const definition={pageSize:'A4',pageMargins:[40,36,40,44],info:{title},language:'ru',content:content(box.content.querySelector('.doc')),
+ const box=document.createElement('template');box.innerHTML=html;const doc=box.content.querySelector('.doc');
+ const definition={pageSize:'A4',pageMargins:[40,36,40,44],info:{title},language:'ru',content:doc?content(doc):reportContent(box.content),
   defaultStyle:{font:'Roboto',fontSize:10,color:INK,lineHeight:1.1},
   footer:(page,pages)=>pages>1?{text:`Страница ${page} из ${pages}`,alignment:'center',fontSize:8,color:GREY,margin:[0,14,0,0]}:null};
  const fonts={Roboto:{normal:'Roboto-Regular.ttf',bold:'Roboto-Medium.ttf'}};

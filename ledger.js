@@ -179,11 +179,11 @@ function objectHtml(){
   (objectTab==='subs'?subsHtml(o,full):full?({expenses:expensesHtml,days:daysHtml,money:moneyHtml}[objectTab])(full):emptyText());
 }
 // Одна работа целиком: из чего сложился её расход. «Назад» ведёт туда, откуда открыли.
-function openSub(id,i){const s=byObject(id)?.subs[i];if(!s)return;subBack=['drill','journal'].includes(page)?page:'object';objectId=id;subName=s.name;openSubs=new Set([s.name]);go('sub');openObject(id)}
+function openSub(id,i){const s=byObject(id)?.subs[i];if(!s)return;subBack=['drill','journal','reports'].includes(page)?page:'object';objectId=id;subName=s.name;openSubs=new Set([s.name]);go('sub');openObject(id)}
 function subHtml(){
  const o=byObject(objectId),i=o?o.subs.findIndex(s=>s.name===subName):-1;if(i<0)return head('Работа')+emptyText();
  const s=o.subs[i],full=details[objectId],mine=rows=>recent(rows.filter(x=>x.sub===s.name)),sum=rows=>round2(rows.reduce((a,x)=>a+num(x.sum),0));
- const back=`<button class="lg-back" data-do="${subBack==='journal'?'openjournal':subBack}" data-key="${esc(drill.key)}" data-id="${esc(subBack==='drill'?drill.objectId:o.id)}">← ${esc(subBack==='drill'?DRILLS[drill.key][0]:subBack==='journal'?'Журнал работ':o.title)}</button>`;
+ const back=`<button class="lg-back" data-do="${subBack==='journal'?'openjournal':subBack}" data-key="${esc(drill.key)}" data-id="${esc(subBack==='drill'?drill.objectId:o.id)}">← ${esc(subBack==='drill'?DRILLS[drill.key][0]:subBack==='journal'?'Журнал работ':subBack==='reports'?'Отчёты':o.title)}</button>`;
  const part=(title,rows,make)=>rows.length?`<h2 class="lg-title">${title}<span>${cash(sum(rows))}</span></h2>${rowsHtml(rows,make)}`:'';
  let lists=`<p class="meta">${loading?'Загружаю чеки и дни…':'Чеки и дни появятся, когда будет связь.'}</p>`;
  if(full){
@@ -202,7 +202,7 @@ function subCard(s,i,full,single){
   const open=single||openSubs.has(s.name),margin=marginOf(s),works=(full?.works||[]).filter(w=>w.sub===s.name);
   const estimate=num(s.estimate)?cash(s.estimate):num(s.draft)?`черновик ${cash(s.draft)}`:'нет сметы';
   return `<section class="lg-card lg-sub">${single?`<small class="lg-status ${s.status==='закрыто'?'closed':''}">${esc(s.status)}</small>`:`<button class="lg-subhead" data-do="sub" data-i="${i}" aria-expanded="${open}"><span><b>${esc(s.name)}</b><small class="lg-status ${s.status==='закрыто'?'closed':''}">${esc(s.status)}</small></span><i>${open?'−':'+'}</i></button>`}
-  <dl><div><dt>Смета</dt><dd>${estimate}</dd></div><div><dt>Получено</dt><dd>${cash(s.received)}</dd></div><div><dt>Расход</dt><dd>${cash(s.cost)}</dd></div><div><dt>Прибыль</dt><dd>${margin===null?'–':`${cash(s.profit)}, ${pct(margin)}`}</dd></div></dl>
+  <dl><div><dt>Смета</dt><dd>${estimate}</dd></div><div><dt>Получено</dt><dd>${cash(s.received)}</dd></div><div><dt>Расход</dt><dd>${single||!num(s.cost)?cash(s.cost):`<button class="lg-cost" data-do="opensub" data-id="${esc(objectId)}" data-i="${i}">${cash(s.cost)}</button>`}</dd></div><div><dt>Прибыль</dt><dd>${margin===null?'–':`${cash(s.profit)}, ${pct(margin)}`}</dd></div></dl>
   ${open?`<div class="lg-more"><p>Рабочие ${cash(s.labour)} · Подрядчики ${cash(s.contractors)} · Материалы ${cash(s.materials)}</p>${s.note?`<p class="meta">${esc(s.note)}</p>`:''}
    ${works.map(w=>`<button class="lg-work" data-do="work" data-row="${w.row}" ${s.status==='закрыто'?'disabled':''}><span>${esc(w.name)}<small>${typeof w.qty==='number'?`${qtyText(w.qty)} ${esc(w.unit)} × ${cash(w.price)}`:'цена не назначена'}</small></span><span class="r">${priced(w)?cash(w.sum):'–'}<small>${esc(w.status)}${typeof w.done==='number'?`, ${pct(w.done)}`:''}</small></span></button>`).join('')||(full?'<p class="meta">Работ нет</p>':'<p class="meta">Загружаю…</p>')}
    ${s.status==='закрыто'?'':`<div class="lg-buttons"><button class="primary" data-do="subestimate" data-id="${esc(objectId)}" data-i="${i}">${num(s.estimate)||draftsOf(byObject(objectId),s.name).length?'Смета':'Создать смету'}</button><button class="secondary" data-do="add" data-kind="work" data-sub="${i}">+ Работа</button><button class="secondary" data-do="add" data-kind="expense" data-sub="${i}">+ Чек</button><button class="secondary" data-do="add" data-kind="day" data-sub="${i}">+ День</button></div>`}${single?'':`<button class="secondary lg-wide" data-do="opensub" data-id="${esc(objectId)}" data-i="${i}">Чеки и дни этой работы</button>`}</div>`:''}</section>`;
@@ -402,23 +402,23 @@ function currentEstimate(){
  return{o,s,approved,later:approved.flatMap(x=>laterLines(x.lines)),sub:s.name,title:s.name,state:s.status==='закрыто'?'закрыта':'утверждена',markup:0,basis:BASIS_CLIENT,lines,total:num(s.estimate)};
 }
 const estBack=()=>`<button class="lg-back" data-do="estback">← ${est.back==='object'?esc(byObject(est.page)?.title):est.back==='sub'?esc(subName):'Сметы'}</button>`;
-/* Файл PDF готовим заранее, как только открыт вид для заказчика: Safari открывает и отправляет файл только сразу по нажатию. */
-let pdf={html:'',title:'',file:null,url:'',error:''};
-function pdfHtml(){
- if(busyObjects.has(est.page))return '<button class="primary" disabled>Загружаю свежие цифры…</button>';
- const title=`Смета, ${currentEstimate().title}, ${new Date().toLocaleDateString('ru-RU')}`,html=estimatePaper();
- if(pdf.html!==html||pdf.title!==title){pdf={html,title,file:null,url:'',error:''};preparePdf(pdf)}
+/* Файл PDF готовим заранее, как только открыт документ: Safari открывает и отправляет файл только сразу по нажатию. */
+let pdf={id:'',html:'',title:'',file:null,url:'',error:''};
+function pdfHtml(id,html,name){
+ if(busyObjects.has(id))return '<button class="primary" disabled>Загружаю свежие цифры…</button>';
+ const title=`${name}, ${new Date().toLocaleDateString('ru-RU')}`;
+ if(pdf.html!==html||pdf.title!==title){pdf={id,html,title,file:null,url:'',error:''};preparePdf(pdf)}
  return `<span id="pdfButtons">${pdfButtons()}</span>`;
 }
-function pdfNote(){
- const text=busyObjects.has(est.page)?'':pdf.error||(freshObjects.has(est.page)?'':'Свежие цифры не загрузились, показана сохранённая копия. Перед отправкой заказчику нажмите «Обновить».');
+function pdfNote(id){
+ const text=busyObjects.has(id)?'':pdf.error||(freshObjects.has(id)?'':'Свежие цифры не загрузились, показана сохранённая копия. Перед отправкой нажмите «Обновить».');
  return text?`<div class="lg-note lg-note-red">${esc(text)}</div>`:'';
 }
-function showPdf(){const box=$('#pdfButtons');if(box){box.innerHTML=pdfButtons();$('#pdfNote').innerHTML=pdfNote()}}
+function showPdf(){const box=$('#pdfButtons');if(box){box.innerHTML=pdfButtons();$('#pdfNote').innerHTML=pdfNote(pdf.id)}}
 function pdfButtons(){
  if(pdf.error)return '<button class="secondary" data-do="pdfretry">Подготовить PDF ещё раз</button>';
  if(!pdf.file)return '<button class="primary" disabled>Готовлю PDF…</button>';
- return `<a class="primary" href="${pdf.url}" target="_blank">Открыть PDF</a>${navigator.canShare?.({files:[pdf.file]})?'<button class="secondary" data-do="pdfshare">Отправить</button>':''}<a class="secondary" href="${pdf.url}" download="${esc(pdf.file.name)}">Скачать</a>`;
+ return `<a class="primary" href="${pdf.url}" target="_blank">Открыть PDF</a>${navigator.canShare?.({files:[pdf.file]})?'<button class="secondary" data-do="pdfshare">Отправить</button>':''}<a class="primary lg-green" href="${pdf.url}" download="${esc(pdf.file.name)}">Скачать PDF</a>`;
 }
 async function preparePdf(job){
  try{job.file=await makePdf(job.html,job.title);job.url=URL.createObjectURL(job.file)}
@@ -427,16 +427,16 @@ async function preparePdf(job){
 }
 const pdfActions={
  pdfretry:()=>{pdf={...pdf,error:''};showPdf();preparePdf(pdf)},
- pdfshare:()=>navigator.share({files:[pdf.file],title:pdf.title}).catch(e=>{if(e.name!=='AbortError'){console.error(e);toast('Не получилось отправить. Нажмите «Скачать» и приложите файл сами')}}),
+ pdfshare:()=>navigator.share({files:[pdf.file],title:pdf.title}).catch(e=>{if(e.name!=='AbortError'){console.error(e);toast('Не получилось отправить. Нажмите «Скачать PDF» и приложите файл сами')}}),
 };
 function estimateHtml(){
  const c=currentEstimate();
  if(!c)return estBack()+head('Смета')+(details[est.page]?'<div class="empty"><b>Черновика больше нет</b><span>Смета утверждена или удалена. Посмотрите в списке смет.</span></div>':emptyText());
  const {o,e,lines,total}=c,priceLines=clientLines(lines),own=ownLines(lines),blank=priceLines.filter(l=>lineSum(l)===null).length,pending=e?(est.client?priceLines:lines).filter(isPending).length:blank,cost=c.basis===BASIS_COST;
  const view=`<div class="lg-choice"><button class="${est.client?'':'active'}" data-do="estview" data-v="">Для меня</button><button class="${est.client?'active':''}" data-do="estview" data-v="1">Для заказчика</button></div>`;
- const top=estBack()+head(c.title,details[o.id],est.client?pdfHtml():e?'<button class="primary" data-do="estline">+ Строка</button>':'')+`<p class="meta">Объект: ${esc(o.title)}${c.title===c.sub?'':`. Работа: ${esc(c.sub)}`}</p>`+view;
+ const top=estBack()+head(c.title,details[o.id],est.client?pdfHtml(o.id,estimatePaper(),`Смета, ${c.title}`):e?'<button class="primary" data-do="estline">+ Строка</button>':'')+`<p class="meta">Объект: ${esc(o.title)}${c.title===c.sub?'':`. Работа: ${esc(c.sub)}`}</p>`+view;
  const warn=[pending?`Красным отмечено то, что требует согласования: ${pending}.${blank?` Из них без цены для заказчика: ${blank}, в сумму они не входят.`:''}`:'',cost&&!c.markup?'Это себестоимость, наценки нет. Заказчику пока не отправляйте: впишите наценку в «Настройки сметы».':''].filter(Boolean).map(x=>`<div class="lg-note lg-note-red">${x}</div>`).join('');
- if(est.client)return top+warn+`<div id="pdfNote">${pdfNote()}</div>`+
+ if(est.client)return top+warn+`<div id="pdfNote">${pdfNote(o.id)}</div>`+
   `<p class="meta lg-swipe">Таблица шире экрана, двигайте её пальцем вбок. В PDF она помещается целиком.</p><div class="lg-paper-wrap"><div class="lg-paper">${estimatePaper()}</div></div>`+(e&&e.state==='черновик'?'<button class="secondary lg-wide" data-do="eststate" data-state="отправлена">Я отправил смету, отметить</button><p class="meta">Только ставит пометку «отправлена». Сама ERP заказчику ничего не посылает.</p>':'');
  const row=([l,i])=>{const sum=lineSum(l),red=e?isPending(l):sum===null&&!isLater(l),pend=red?' lg-pend':'',text=`<div>${esc(l.name)}<small>${filled(l.qty)?`${qtyText(l.qty)} ${esc(l.unit)}`:'количество не указано'}${filled(l.price)?` × ${money(l.price)}`:''}${plainNote(l)?` · ${esc(plainNote(l))}`:''}</small>${red?pendingTag:''}</div><div class="r">${sum===null?isLater(l)?'уточняется':'<span class="lg-bad">нет цены</span>':cash(sum)}</div>`;
   return e?`<button class="lg-row lg-link${pend}" data-do="estline" data-i="${i}">${text}<i>›</i></button>`:c.state==='утверждена'?`<button class="lg-row lg-link${pend}" data-do="estwork" data-row="${l.row}">${text}<i>›</i></button>`:`<div class="lg-row${pend}">${text}</div>`};
@@ -563,8 +563,8 @@ const HELP=[
  ['Объект',['«Объекты», выберите объект. Нажмите на работу, увидите её состав и расходы.','<b>Цена заказчику.</b> Нажмите на строку внутри работы, впишите количество и цену. Пока цены нет, в смете стоит «черновик» или «нет сметы», и прибыль не считается.','<b>Готовность.</b> «Журнал работ», «Что сделано»: нажмите на работу, впишите «Готово, %». Без него промежуточный отчёт считает работу за 0%.']],
  ['Журнал работ',['Заполняется сам. <b>По дням:</b> кто, где и что делал, из записей «Рабочий день».','<b>Что сделано:</b> готовность каждой работы в процентах. Нажмите на работу, чтобы отметить.']],
  ['Цены',['<b>Цены материалов</b> и <b>Расценки работ</b> в меню слева. Нажмите на строку, впишите новую цену, «Сохранить». Она сразу уйдёт в Google Таблицу.','Готовые сметы от этого не меняются, новая цена пойдёт в следующие.']],
- ['Сметы',['<b>Открытые</b> и <b>Закрытые</b> стоят на разных вкладках. Цвет полоски: жёлтый черновик, синий отправлена, зелёный утверждена, серый закрыта, красный сметы ещё нет.','<b>Требует согласования:</b> красным выделены строки без цены и цены, которые вы ещё не согласовали. Когда согласуете, нажмите на строку, впишите цену и в поле «Цена» выберите «Согласована».','<b>Новая смета:</b> кнопка в «Сметах» или в самом объекте. Выберите работу и добавляйте строки. Работа подсказывается из «Расценок», цена подставляется сама.','<b>Отправить заказчику:</b> откройте смету, «Для заказчика», затем «Открыть PDF», «Отправить» (почта, Telegram, WhatsApp) или «Скачать». Печатать можно из открытого PDF. Состояние сметы от этого не меняется, пометку «отправлена» ставите сами. Ваших расходов и заметок там нет. Накладные и плановые расходы, например 30%, стоят отдельной строкой под итогом.','<b>То, что ещё предстоит:</b> в строке, в поле «Кто видит строку», выберите «под итогом». Заказчик увидит её в блоке «Далее требуется», в сумму она не войдёт.','<b>Перечень работ:</b> напишите в названии двоеточие, например «Работа: резка, установка, покраска». В смете перечень встанет под названием.','<b>Свои расходы в смете:</b> «+ Строка», в поле «Кто видит строку» выберите «Только я». Вверху сметы увидите, сколько вам останется.','<b>Утвердить</b> нажимайте, когда заказчик согласился. До этого смета в деньги объекта не входит, после этого появится в «Должны заказчики» и в прибыли.','<b>Новый объект:</b> «Объекты», кнопка «+ Новый объект».']],
- ['Отчёты',['<b>Для меня:</b> расходы, прибыль и маржинальность. Заказчику не отправлять.','<b>Для заказчика:</b> работы, цены, готовность и оплаты, без ваших расходов.','<b>Промежуточный:</b> сколько сделано на сегодня. <b>Конечный:</b> все работы как готовые, для расчёта в конце.','В «Что включить» отметьте нужные работы. «PDF / Печать» сохранит отчёт, чтобы отправить.']],
+ ['Сметы',['<b>Открытые</b> и <b>Закрытые</b> стоят на разных вкладках. Цвет полоски: жёлтый черновик, синий отправлена, зелёный утверждена, серый закрыта, красный сметы ещё нет.','<b>Требует согласования:</b> красным выделены строки без цены и цены, которые вы ещё не согласовали. Когда согласуете, нажмите на строку, впишите цену и в поле «Цена» выберите «Согласована».','<b>Новая смета:</b> кнопка в «Сметах» или в самом объекте. Выберите работу и добавляйте строки. Работа подсказывается из «Расценок», цена подставляется сама.','<b>Отправить заказчику:</b> откройте смету, «Для заказчика», затем «Открыть PDF», «Отправить» (почта, Telegram, WhatsApp) или «Скачать PDF». Печатать можно из открытого PDF. Состояние сметы от этого не меняется, пометку «отправлена» ставите сами. Ваших расходов и заметок там нет. Накладные и плановые расходы, например 30%, стоят отдельной строкой под итогом.','<b>То, что ещё предстоит:</b> в строке, в поле «Кто видит строку», выберите «под итогом». Заказчик увидит её в блоке «Далее требуется», в сумму она не войдёт.','<b>Перечень работ:</b> напишите в названии двоеточие, например «Работа: резка, установка, покраска». В смете перечень встанет под названием.','<b>Свои расходы в смете:</b> «+ Строка», в поле «Кто видит строку» выберите «Только я». Вверху сметы увидите, сколько вам останется.','<b>Утвердить</b> нажимайте, когда заказчик согласился. До этого смета в деньги объекта не входит, после этого появится в «Должны заказчики» и в прибыли.','<b>Новый объект:</b> «Объекты», кнопка «+ Новый объект».']],
+ ['Отчёты',['<b>Для меня:</b> расходы, прибыль и маржинальность. Заказчику не отправлять.','<b>Для заказчика:</b> работы, цены, готовность и оплаты, без ваших расходов.','<b>Промежуточный:</b> сколько сделано на сегодня. <b>Конечный:</b> все работы как готовые, для расчёта в конце.','В «Что включить» отметьте нужные работы. «Открыть PDF», «Отправить» и «Скачать PDF» делают из отчёта готовый файл.','Нажмите на цифру в столбце «Расход», откроются чеки и дни этой работы. То же в «Объектах».']],
  ['Если что-то не так',['<b>Нет интернета.</b> Вносите как обычно. Запись подождёт в телефоне и уйдёт сама, сверху будет «Ещё не в таблице».','<b>«Похоже, уже внесено».</b> ERP нашла такой же чек. Если это он, нажмите «Это повтор, удалить».','<b>Ошиблись в записи.</b> Удалить внесённое из ERP нельзя, исправьте строку в Google Таблице объекта.','<b>Цифры старые.</b> Нажмите «Обновить» справа вверху.']]
 ];
 const helpHtml=()=>`<div class="lg-head"><h1>Как пользоваться</h1></div>${HELP.map(([t,rows])=>`<section class="lg-card lg-help"><h2>${t}</h2><ul>${rows.map(x=>`<li>${x}</li>`).join('')}</ul></section>`).join('')}`;
@@ -597,12 +597,14 @@ function clientReport(o){
   `<table${anyPrice?'':' class="short"'}><thead><tr><th>Работа</th>${anyPrice?`<th class="r">Объём</th><th class="r">Цена</th><th class="r">Сумма</th>${interim?'<th class="r">Готово</th><th class="r">Выполнено на</th>':''}`:'<th class="r">Стоимость</th>'}<th class="r">Получено</th></tr></thead>${blocks}</table>`+
   sums+(advance?sumBlock([],['Получено авансом, цена согласовывается',advance]):'')+'<p class="lg-fine">Цены без НДС.</p>'};
 }
+// Расход в отчёте тоже открывает чеки и дни работы. В PDF остаётся просто цифра.
+function costLink(o,s){const i=byObject(o.id)?.subs.findIndex(x=>x.name===s.name)??-1;return i<0||!num(s.cost)?cash(s.cost):`<button class="lg-cost" data-do="opensub" data-id="${esc(o.id)}" data-i="${i}">${cash(s.cost)}</button>`}
 function ownerReport(o){
  const subs=chosenSubs(o),sum=k=>round2(subs.reduce((a,s)=>a+num(s[k]),0)),withPrice=subs.filter(s=>num(s.estimate)),revenue=round2(withPrice.reduce((a,s)=>a+num(s.estimate),0)),profit=round2(withPrice.reduce((a,s)=>a+num(s.profit),0));
  const unpaid=o.expenses.filter(x=>x.paid==='нет'&&subs.some(s=>s.name===x.sub)),warnings=[],no=subs.length-withPrice.length;
  if(no)warnings.push(`Без утверждённой сметы: ${no}. Их расход показан, в прибыль и маржинальность они не входят.`);
  return{warnings,html:paperHead(o,report.stage==='interim'?'Внутренний отчёт, промежуточный':'Внутренний отчёт, конечный')+
-  `<table class="tight"><thead><tr><th>Подобъект</th><th class="r">Смета</th><th class="r">Получено</th><th class="r">Рабочие</th><th class="r">Подрядчики</th><th class="r">Материалы</th><th class="r">Расход</th><th class="r">Прибыль</th><th class="r">Маржа</th><th class="r">Вам</th></tr></thead><tbody>${subs.map(s=>{const m=marginOf(s);return `<tr><td>${esc(s.name)}<small>${esc(s.status)}</small></td><td class="r">${num(s.estimate)?cash(s.estimate):num(s.draft)?`<small>черновик</small>${cash(s.draft)}`:'–'}</td>${['received','labour','contractors','materials','cost'].map(k=>`<td class="r">${cash(s[k])}</td>`).join('')}<td class="r">${m===null?'–':cash(s.profit)}</td><td class="r">${m===null?'–':pct(m)}</td><td class="r">${m===null?'–':cash(s.mine)}</td></tr>`}).join('')}</tbody></table>`+
+  `<table class="tight"><thead><tr><th>Подобъект</th><th class="r">Смета</th><th class="r">Получено</th><th class="r">Рабочие</th><th class="r">Подрядчики</th><th class="r">Материалы</th><th class="r">Расход</th><th class="r">Прибыль</th><th class="r">Маржа</th><th class="r">Вам</th></tr></thead><tbody>${subs.map(s=>{const m=marginOf(s);return `<tr><td>${esc(s.name)}<small>${esc(s.status)}</small></td><td class="r">${num(s.estimate)?cash(s.estimate):num(s.draft)?`<small>черновик</small>${cash(s.draft)}`:'–'}</td>${['received','labour','contractors','materials'].map(k=>`<td class="r">${cash(s[k])}</td>`).join('')}<td class="r">${costLink(o,s)}</td><td class="r">${m===null?'–':cash(s.profit)}</td><td class="r">${m===null?'–':pct(m)}</td><td class="r">${m===null?'–':cash(s.mine)}</td></tr>`}).join('')}</tbody></table>`+
   sumBlock([['Получено',sum('received')],['Весь расход',sum('cost')],['Из него рабочие',sum('labour')],['Не оплачено поставщикам',unpaid.reduce((a,x)=>a+num(x.sum),0)],['Выручка по утверждённым сметам',revenue],['Прибыль по ним',profit],['Маржинальность (прибыль ÷ выручка)',revenue?pct(profit/revenue):'–'],['Доля КБ',round2(withPrice.reduce((a,s)=>a+num(s.kb),0))]],['Вам',round2(withPrice.reduce((a,s)=>a+num(s.mine),0))])};
 }
 const paperHead=(o,title)=>`<header><div>${esc(state.project.company)}</div><div>${new Date().toLocaleDateString('ru-RU')}</div></header><h1>${title}</h1><p>Объект: <b>${esc(o.title)}</b></p>`;
@@ -612,7 +614,7 @@ function reportsHtml(){
  const o=byObject(report.objectId),built=buildReport(),choice=(key,options)=>`<div class="lg-choice">${options.map(([v,t])=>`<button class="${report[key]===v?'active':''}" data-do="set" data-key="${key}" data-value="${v}">${t}</button>`).join('')}</div>`;
  if(!o)return head('Отчёты')+emptyText();
  const chosen=new Set(chosenSubs(o).map(s=>s.name));
- return head('Отчёты',details[report.objectId],`<button class="primary" data-do="print" ${built?.html?'':'disabled'}>PDF / Печать</button>`)+
+ return head('Отчёты',details[report.objectId],built?.html?pdfHtml(o.id,built.html,`${report.audience==='owner'?'Внутренний отчёт':'Отчёт для заказчика'}, ${o.title}`):'')+(built?.html?`<div id="pdfNote">${pdfNote(o.id)}</div>`:'')+
   `<section class="lg-card lg-setup"><label>Объект<select id="reportObject">${objects().filter(x=>!x.problem).map(x=>`<option value="${esc(x.id)}" ${x.id===report.objectId?'selected':''}>${esc(x.title)}</option>`).join('')}</select></label>
   ${choice('audience',[['owner','Для меня, с прибылью'],['client','Для заказчика']])}${choice('stage',[['interim','Промежуточный'],['final','Конечный']])}
   <details ${report.subs?'open':''}><summary>Что включить: ${chosen.size} из ${o.subs.length}</summary><div class="lg-buttons"><button class="secondary" data-do="pick" data-pick="all">Всё</button><button class="secondary" data-do="pick" data-pick="open">В работе</button><button class="secondary" data-do="pick" data-pick="closed">Закрытые</button></div>${o.subs.map((s,i)=>`<label class="lg-check"><input type="checkbox" data-subcheck="${i}" ${chosen.has(s.name)?'checked':''}><span>${esc(s.name)} <small>${esc(s.status)}</small></span></label>`).join('')}</details></section>`+
@@ -706,13 +708,13 @@ const actions={
  sub:d=>{const n=byObject(objectId).subs[+d.i].name;openSubs.has(n)?openSubs.delete(n):openSubs.add(n);draw()},
  work:d=>openEntry('work',{objectId,work:details[objectId].works.find(w=>w.row===+d.row)}),
  paid:d=>{const id=d.object||objectId,x=details[id].expenses.find(r=>r.row===+d.row);if(confirm(`Отметить оплаченным: ${x.supplier}, ${money(x.sum)}?`))enqueue('setPaid',{objectId:id,no:x.no,sum:x.sum},`Оплачен чек ${x.no}, ${x.supplier}, ${money(x.sum)}`)},
- report:d=>{report.objectId=d.id;report.subs=null;go('reports')},
+ reports:()=>go('reports'),report:d=>{report.objectId=d.id;report.subs=null;go('reports')},
  set:d=>{report[d.key]=d.value;draw()},
  pick:d=>{const o=byObject(report.objectId);report.subs=new Set(o.subs.filter(s=>d.pick==='all'||(s.status==='закрыто')===(d.pick==='closed')).map(s=>s.name));draw()},
  price:d=>{const works=d.kind==='works',x=d.id?byId(state.library[d.kind],d.id):null;works?openLibraryWorkEditor(x):openMaterialEditor(x)},
  openjournal:()=>go('journal'),journal:d=>{journal.tab=d.tab;draw()},moredays:()=>{journal.days+=14;draw()},
  progress:d=>{objectId=d.id;openEntry('work',{objectId,work:details[objectId].works.find(w=>w.row===+d.row)})},
- print:()=>{printTitle();window.print()},...estimateActions,...pdfActions,
+ ...estimateActions,...pdfActions,
  force:d=>decide(d.id,true),
  drop:d=>{const x=outbox.find(i=>i.id===d.id);if(x&&(x.state==='twin'||confirm(`Удалить запись, не внося в таблицу?\n${x.label}`)))decide(d.id,false)}
 };
