@@ -336,7 +336,7 @@ const SUMMARY_FIELDS = {
 const WORK_FIELDS = { '№': 'no', 'Подобъект': 'sub', 'Работа': 'name', 'Ед.': 'unit', 'Кол-во': 'qty', 'Цена, €': 'price', 'Сумма, €': 'sum', 'Статус': 'status', 'Готово, %': 'done', 'Выполнено на, €': 'doneSum' };
 // Строки этого раздела видит только владелец: в сумму заказчику и в «Работы» они не идут.
 // «Далее требуется» заказчик видит под итогом, но в сумму и в «Работы» эти строки тоже не идут.
-const COST_SECTION = 'Наши расходы', LATER_SECTION = 'Далее требуется', FEE_NAME = 'Вознаграждение за организацию работ и амортизация оборудования';
+const COST_SECTION = 'Наши расходы', LATER_SECTION = 'Далее требуется', FEE_NAME = 'Накладные и плановые расходы';
 const ESTIMATES_TAB = 'Сметы', ESTIMATE_LINES_TAB = 'Сметы, строки';
 const ESTIMATE_FIELDS = { 'ID': 'id', 'Подобъект': 'sub', 'Смета': 'title', 'Состояние': 'state', 'Цены в строках': 'basis', 'Наценка': 'markup', 'Заказчику, €': 'total', 'Условия для заказчика': 'terms', 'Примечание': 'note', 'Обновлено': 'updated' };
 const ESTIMATE_LINE_FIELDS = { 'ID сметы': 'id', 'Раздел': 'section', 'Работа': 'name', 'Ед.': 'unit', 'Кол-во': 'qty', 'Цена, €': 'price', 'Сумма, €': 'sum', 'Примечание': 'note' };
@@ -857,7 +857,7 @@ function approveEstimate_(entry) {
         doneSum: r => '=IF(' + sum + r + '="",0,' + sum + r + '*' + done + r + ')', source: mark
       };
     });
-    // Вознаграждение идёт отдельной работой: считается от строк этой сметы над ним, готовность берёт от них же.
+    // Накладные расходы идут отдельной работой: считаются от строк этой сметы над ними, готовность берут от них же.
     const share = number_(found.markup), state = letter_(table, 'status'), doneSum = letter_(table, 'doneSum');
     const above = (column, r) => 'SUMIFS(' + column + (r - lines.length) + ':' + column + (r - 1) + ',' + state + (r - lines.length) + ':' + state + (r - 1) + ',"<>Отменено")';
     if (share) works.push({
