@@ -334,6 +334,8 @@ const SUMMARY_FIELDS = {
   'С КБ рассчитались': 'kbSettled', 'Вложено ваших, €': 'invested', 'По смете: что есть и чего не хватает': 'note'
 };
 const WORK_FIELDS = { '№': 'no', 'Подобъект': 'sub', 'Работа': 'name', 'Ед.': 'unit', 'Кол-во': 'qty', 'Цена, €': 'price', 'Сумма, €': 'sum', 'Статус': 'status', 'Готово, %': 'done', 'Выполнено на, €': 'doneSum' };
+// Строки этого раздела видит только владелец: в сумму заказчику и в «Работы» они не идут.
+const COST_SECTION = 'Наши расходы';
 const ESTIMATES_TAB = 'Сметы', ESTIMATE_LINES_TAB = 'Сметы, строки';
 const ESTIMATE_FIELDS = { 'ID': 'id', 'Подобъект': 'sub', 'Смета': 'title', 'Состояние': 'state', 'Цены в строках': 'basis', 'Наценка': 'markup', 'Заказчику, €': 'total', 'Условия для заказчика': 'terms', 'Примечание': 'note', 'Обновлено': 'updated' };
 const ESTIMATE_LINE_FIELDS = { 'ID сметы': 'id', 'Раздел': 'section', 'Работа': 'name', 'Ед.': 'unit', 'Кол-во': 'qty', 'Цена, €': 'price', 'Сумма, €': 'sum', 'Примечание': 'note' };
@@ -807,7 +809,7 @@ function saveEstimate_(entry) {
   const columnOf = key => letter_(table, key), range = key => "'" + ESTIMATE_LINES_TAB + "'!$" + columnOf(key) + ':$' + columnOf(key);
   const cells = {
     id: e.id, sub: sub, title: e.title || sub, state: e.state, basis: e.basis, markup: markup, terms: e.terms || '', note: e.note || '', updated: new Date().toISOString(),
-    total: r => '=SUMIFS(' + range('sum') + ',' + range('id') + ',' + letter_(heads, 'id') + r + ')*(1+' + letter_(heads, 'markup') + r + ')'
+    total: r => '=SUMIFS(' + range('sum') + ',' + range('id') + ',' + letter_(heads, 'id') + r + ',' + range('section') + ',"<>' + COST_SECTION + '")*(1+' + letter_(heads, 'markup') + r + ')'
   };
   if (known) setCells_(heads, known.row, cells); else appendRow_(heads, cells);
   showDraft_(spreadsheet, sub);
@@ -818,20 +820,20 @@ function approveEstimate_(entry) {
   const spreadsheet = openObject_(entry.objectId), found = readEstimates_(spreadsheet).find(e => e.id === entry.estimateId);
   if (!found) fail_('Смета не найдена, обновите объект');
   if (found.state === 'утверждена') return rememberEntry_(entry.id, { ok: true, no: found.id });
-  const priced = found.lines.filter(l => typeof l.sum === 'number');
+  const lines = found.lines.filter(l => l.section !== COST_SECTION), priced = lines.filter(l => typeof l.sum === 'number');
   if (!priced.length) fail_('В смете нет ни одной строки с ценой');
   requireSub_(spreadsheet, found.sub);
   const table = table_(spreadsheet, 'Работы', Object.assign({ 'Откуда': 'source' }, WORK_FIELDS)), mark = 'смета ' + found.id;
   // Повтор после обрыва: строки этой сметы уже перенесены, второй раз не добавляем.
   if (!table.rows.some(r => r.source === mark)) {
-    const many = new Set(found.lines.map(l => l.section)).size > 1, names = found.lines.map(l => (many && l.section ? l.section + ': ' : '') + l.name);
+    const many = new Set(lines.map(l => l.section)).size > 1, names = lines.map(l => (many && l.section ? l.section + ': ' : '') + l.name);
     const mine = table.rows.filter(r => r.sub === found.sub && r.status !== 'Отменено');
     const twins = mine.filter(r => typeof r.sum === 'number' && names.some(n => n.toLowerCase() === String(r.name).trim().toLowerCase()));
     if (twins.length && !entry.force) return { duplicates: twins.map(r => ({ where: 'Работы', no: '№ ' + r.no, date: '', supplier: r.sub, what: String(r.name), sum: euro_(r.sum) })) };
     // Строки без цены были заглушками: их заменяет смета.
     const blank = mine.filter(r => typeof r.sum !== 'number'), single = blank.length === 1 ? blank[0] : {}, first = nextNumber_(table.rows);
     const sum = letter_(table, 'sum'), done = letter_(table, 'done'), qty = letter_(table, 'qty'), price = letter_(table, 'price');
-    appendRows_(table, found.lines.map((l, i) => {
+    appendRows_(table, lines.map((l, i) => {
       const ok = typeof l.sum === 'number';
       return {
         no: first + i, sub: found.sub, name: names[i], unit: l.unit, qty: l.qty, price: ok ? l.price * (1 + number_(found.markup)) : '',
