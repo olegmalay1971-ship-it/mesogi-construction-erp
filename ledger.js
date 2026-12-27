@@ -49,7 +49,13 @@ async function load(what,fn){
 }
 const loadOverview=()=>load('overview',async()=>{overview=await ask('ledgers');await cachePut('overview',overview)});
 const loadPeople=()=>load('people',async()=>{people=await ask('people');await cachePut('people',people)});
-const loadObject=id=>load(id,async()=>{const data=await ask('ledger',{objectId:id});if(data.error)throw new Error(data.error);details[id]=data;await cachePut('object:'+id,data)});
+// Какие объекты загружены из таблицы после запуска, а какие загружаются сейчас: PDF из старой копии отдавать нельзя.
+const freshObjects=new Set(),busyObjects=new Set();
+async function loadObject(id){
+ busyObjects.add(id);
+ try{await load(id,async()=>{const data=await ask('ledger',{objectId:id});if(data.error)throw new Error(data.error);details[id]=data;freshObjects.add(id);await cachePut('object:'+id,data)})}
+ finally{busyObjects.delete(id);draw()}
+}
 async function refresh(){
  if(sending)await sending;
  // Открытую смету обновляем первой: на неё сейчас и смотрят.
@@ -399,9 +405,11 @@ const estBack=()=>`<button class="lg-back" data-do="estback">← ${est.back==='o
 /* Файл PDF готовим заранее, как только открыт вид для заказчика: Safari открывает и отправляет файл только сразу по нажатию. */
 let pdf={html:'',title:'',file:null,url:'',error:''};
 function pdfHtml(){
+ if(busyObjects.has(est.page))return '<div class="lg-buttons lg-pdf"><button class="primary" disabled>Загружаю свежие цифры…</button></div>';
+ const stale=freshObjects.has(est.page)?'':`<div class="lg-note lg-note-red">Свежие цифры не загрузились, показана сохранённая копия. Перед отправкой заказчику нажмите «Обновить».</div>`;
  const title=`Смета, ${currentEstimate().title}, ${new Date().toLocaleDateString('ru-RU')}`,html=estimatePaper();
  if(pdf.html!==html||pdf.title!==title){pdf={html,title,file:null,url:'',error:''};preparePdf(pdf)}
- return `<div class="lg-buttons lg-pdf" id="pdfButtons">${pdfButtons()}</div>`;
+ return `${stale}<div class="lg-buttons lg-pdf" id="pdfButtons">${pdfButtons()}</div>`;
 }
 function pdfButtons(){
  if(pdf.error)return `<div class="lg-note lg-note-red">${esc(pdf.error)}</div><button class="secondary" data-do="pdfretry">Подготовить PDF ещё раз</button>`;
