@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <title>MESOGI Construction ERP · v0.8.5 Build 04.6</title>
+  <title>MESOGI Construction ERP · v0.8.5 Build 04.7</title>
   <link rel="manifest" href="manifest.webmanifest">
   <meta name="theme-color" content="#111827">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -25,9 +25,9 @@
   <aside class="sidebar" id="sidebar">
     <div class="brand"><div class="brand-title">MESOGI</div><div class="brand-subtitle">Construction ERP</div></div>
     <nav class="nav">
-      <a href="#">Главная</a><a href="#">Объекты</a><a href="#" class="active">Сметы</a><a href="#" id="workLogLink">Журнал работ</a>
+      <a href="#" data-page="home" class="active">Главная</a><a href="#" data-page="objects">Объекты</a><a href="#" data-page="estimates">Сметы</a><a href="#" id="workLogLink">Журнал работ</a>
       <a href="#">Гант</a><a href="#">Закупки</a><a href="#" id="materialsLibraryLink">Материалы</a><a href="#" id="worksLibraryLink">Работы</a>
-      <a href="#">Табель</a><a href="#">Персонал</a><a href="#">Финансы</a><a href="#">Отчёты</a><a href="#" id="settingsLink">Настройки</a>
+      <a href="#" data-page="people">Табель</a><a href="#">Персонал</a><a href="#">Финансы</a><a href="#" data-page="reports">Отчёты</a><a href="#" id="settingsLink">Настройки</a>
     </nav>
     <div class="sidebar-footer">ESTUDIO MESOGI<small>Администратор</small></div>
   </aside>
@@ -37,8 +37,11 @@
     <header class="mobile-head"><button id="menuBtn">☰</button><div><b>MESOGI</b><small>Construction ERP</small></div><span></span></header>
     <div class="sync-line hidden" role="status"><span></span><button type="button">Отправить сейчас</button></div>
 
+    <div id="ledgerView"></div>
+
+    <div id="estimateView" class="hidden">
     <section class="page-head">
-      <div><a href="#" class="back">← Назад к объектам</a><h1 id="projectTitle">Tala Villa</h1><div class="meta" id="projectMeta">EST-2026-015 · Новый клиент · Tala, Paphos</div></div>
+      <div><a href="#" class="back" data-page="objects">← Назад к объектам</a><h1 id="projectTitle">Tala Villa</h1><div class="meta" id="projectMeta">EST-2026-015 · Новый клиент · Tala, Paphos</div></div>
       <div class="actions"><button class="secondary" id="projectBtn">Редактировать объект</button><button class="secondary" id="pdfBtn">PDF / Печать</button><button class="primary" id="saveBtn">Сохранить смету</button></div>
     </section>
 
@@ -64,10 +67,11 @@
         <div class="empty" id="materialsEmpty"><b>Материалы ещё не добавлены</b><span>Они появятся здесь после добавления к работе.</span></div>
       </div>
     </section>
+    </div>
   </main>
 </div>
 
-<nav class="bottom"><a>Главная</a><a>Объекты</a><a class="active">Сметы</a><a id="bottomLogLink">Журнал</a><button id="moreBtn">Ещё</button></nav>
+<nav class="bottom"><a data-page="home" class="active">Главная</a><a data-page="objects">Объекты</a><button id="bottomAdd" class="bottom-add">+ Чек</button><a data-page="reports">Отчёты</a><button id="moreBtn">Ещё</button></nav>
 
 <div class="modal" id="sectionModal"><div class="modal-card small"><div class="modal-head"><h2>Добавить раздел</h2><button data-close>×</button></div><div class="option-list" id="sectionOptions"></div></div></div>
 
@@ -109,7 +113,10 @@
 
 <div class="modal" id="workLibraryEditorModal"><div class="modal-card wide"><div class="modal-head"><div><h2 id="workLibraryEditorTitle">Новая работа</h2><p>Укажите типовой набор материалов. В каждой смете его можно будет изменить.</p></div><button data-close>×</button></div><form class="form panel-pad" id="workLibraryEditorForm"><div class="grid3"><label>Раздел<select id="libraryWorkCategory"></select></label><label>Название работы<input id="libraryWorkName" required></label><label>Единица измерения<input id="libraryWorkUnit" value="м²" required></label></div><div class="grid3"><label>Себестоимость / ед.<input id="libraryWorkCost" type="number" min="0" step="0.01" value="0"></label><label>Цена клиенту / ед.<input id="libraryWorkSell" type="number" min="0" step="0.01" value="0"></label><label>Статус<select id="libraryWorkActive"><option value="true">Активна</option><option value="false">Неактивна</option></select></label></div><div class="block"><div class="block-title">Типовой набор материалов <small>Норма указывается на 1 единицу работы</small></div><div id="workTemplateMaterials" class="template-materials"></div><button type="button" class="secondary" id="addTemplateMaterialBtn">+ Добавить материал в работу</button></div><label>Примечание<textarea id="libraryWorkNote" rows="2" placeholder="Необязательно"></textarea></label><div class="modal-actions"><button type="button" class="secondary" data-close>Отмена</button><button class="primary" type="submit" id="workLibraryEditorSubmit">Добавить работу</button></div></form></div></div>
 
+<div class="modal" id="entryModal"><div class="modal-card small"><div class="modal-head"><h2 id="entryTitle">Чек</h2><button type="button" data-close>×</button></div><form class="form" id="entryForm"><div id="entryBody" class="lg-fields"></div><div class="modal-actions"><button type="button" class="secondary" data-close>Отмена</button><button class="primary" type="submit" id="entrySubmit">Внести</button></div></form></div></div>
+
 <div id="printDoc"></div>
 <div class="toast" id="toast"></div>
 <script src="app.js"></script>
+<script src="ledger.js"></script>
 </body></html>

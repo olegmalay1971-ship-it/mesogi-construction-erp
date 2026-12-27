@@ -1,0 +1,343 @@
+// Учёт по объектам: просмотр, внесение с телефона и отчёты.
+// База остаётся в Google Таблицах «Учёт …». Здесь только последняя загруженная копия и записи, которые ждут отправки.
+(()=>{
+const DB_NAME='mesogi-ledger';
+const EXPENSE_TYPES=['Материалы','Топливо','Подрядчик','Мусор и туалет','Напитки и мелочи','Со склада'];
+const WORK_STATUSES=['Не начато','В работе','Выполнено','Проверить','Отменено'];
+const TOOL='tool',ADVANCE='Аванс от КБ';
+const view=$('#ledgerView'),modal=$('#entryModal'),entryBody=$('#entryBody');
+let overview=null,people=null,details={},outbox=[],page='home',objectId='',objectTab='subs',openSubs=new Set(),expenseSearch='',loading='',problem='',sending=null;
+const report={objectId:'',audience:'client',stage:'interim',subs:null};
+
+/* ---------- память телефона ---------- */
+const db=new Promise((resolve,reject)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>{r.result.createObjectStore('cache');r.result.createObjectStore('outbox',{keyPath:'id'})};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
+async function store(name,mode,fn){const base=await db;return new Promise((resolve,reject)=>{const t=base.transaction(name,mode),q=fn(t.objectStore(name));t.oncomplete=()=>resolve(q&&q.result);t.onerror=t.onabort=()=>reject(t.error)})}
+const cacheGet=key=>store('cache','readonly',s=>s.get(key)).catch(()=>null);
+const cachePut=(key,value)=>store('cache','readwrite',s=>s.put(value,key)).catch(e=>console.warn('Cache write failed',e));
+const saveEntry=entry=>store('outbox','readwrite',s=>s.put(entry));
+const dropEntry=id=>store('outbox','readwrite',s=>s.delete(id));
+
+/* ---------- мелочи ---------- */
+const num=v=>typeof v==='number'?v:0;
+const cash=v=>money(num(v));
+const parseNum=v=>{const n=Number(String(v??'').replace(/\s/g,'').replace(',','.'));return Number.isFinite(n)?n:0};
+const dateText=iso=>/^\d{4}-\d{2}-\d{2}$/.test(iso||'')?iso.split('-').reverse().join('.'):(iso||'без даты');
+const pct=v=>new Intl.NumberFormat('ru-RU',{maximumFractionDigits:1}).format(v*100)+'%';
+const connected=()=>{const c=syncConfig();return !!(c.url&&c.token)};
+const objects=()=>overview?.objects||[];
+const isArchive=o=>o.subs.length>0&&o.subs.every(s=>s.status==='закрыто');
+const active=()=>objects().filter(o=>!isArchive(o));
+const byObject=id=>details[id]||objects().find(o=>o.id===id);
+const openSubsOf=o=>(o?.subs||[]).filter(s=>s.status!=='закрыто');
+const tile=(o,label)=>num((o.tiles||[]).find(t=>t.label.startsWith(label))?.value);
+const doneShare=w=>typeof w.done==='number'?w.done:w.status==='Выполнено'?1:0;
+const priced=w=>typeof w.sum==='number';
+
+/* ---------- связь с Google ---------- */
+async function ask(action,payload={}){
+ const data=await googlePost({action,...payload});
+ if(data?.error==='Unknown action'){const e=new Error('old-script');e.oldScript=true;throw e}
+ if(!data||data.error&&!data.invalid)throw new Error(data?.error||'Google не ответил');
+ return data;
+}
+async function load(what,fn){
+ if(!connected()||!navigator.onLine)return;
+ loading=what;draw();
+ try{await fn();problem=''}catch(e){console.warn('Ledger load failed',what,e);problem=e.oldScript?'old-script':'no-answer'}
+ loading='';draw();
+}
+const loadOverview=()=>load('overview',async()=>{overview=await ask('ledgers');await cachePut('overview',overview)});
+const loadPeople=()=>load('people',async()=>{people=await ask('people');await cachePut('people',people)});
+const loadObject=id=>load(id,async()=>{const data=await ask('ledger',{objectId:id});if(data.error)throw new Error(data.error);details[id]=data;await cachePut('object:'+id,data)});
+async function refresh(){
+ if(sending)await sending;
+ await loadOverview();
+ if(problem)return;
+ await loadPeople();
+ const id=page==='object'?objectId:page==='reports'?report.objectId:'';
+ if(id)await loadObject(id);
+}
+
+/* ---------- отправка записей ---------- */
+async function enqueue(action,entry,label){
+ const item={id:'E-'+uid(),action,entry,label,createdAt:Date.now(),state:'wait'};
+ item.entry.id=item.id;
+ try{await saveEntry(item)}catch(e){console.error(e);alert('Запись НЕ сохранена: в телефоне нет места. Освободите память и повторите.');return false}
+ outbox.push(item);draw();
+ toast(navigator.onLine&&connected()?'Записано, отправляю в таблицу':'Сохранено в телефоне, уйдёт при связи');
+ send();return true;
+}
+function send(){if(!sending)sending=sendAll().finally(()=>{sending=null;draw()});return sending}
+async function sendAll(){
+ if(!navigator.onLine||!connected())return;
+ const touched=new Set();let done=0;
+ for(;;){
+  const item=outbox.find(x=>x.state==='wait'&&!x.failed);if(!item)break;
+  try{
+   const data=await ask(item.action,{entry:item.entry});
+   if(data.ok){await dropEntry(item.id);outbox=outbox.filter(x=>x!==item);done++;touched.add(item.entry.objectId||'')}
+   else{item.state=data.duplicates?'twin':'bad';item.twins=data.duplicates;item.error=data.error;await saveEntry(item)}
+   problem='';
+  }catch(e){console.warn('Ledger entry not sent',e);item.failed=true;problem=e.oldScript?'old-script':'no-answer'}
+  draw();
+ }
+ outbox.forEach(x=>delete x.failed);
+ if(!done)return;
+ toast(done===1?'Внесено в таблицу':`Внесено в таблицу: ${done}`);
+ await loadOverview();await loadPeople();
+ for(const id of touched)if(id&&(details[id]||page==='object'&&id===objectId))await loadObject(id);
+}
+async function decide(id,force){
+ const item=outbox.find(x=>x.id===id);if(!item)return;
+ if(force){item.entry.force=true;item.state='wait';delete item.twins;await saveEntry(item);draw();send()}
+ else{await dropEntry(id);outbox=outbox.filter(x=>x!==item);draw()}
+}
+
+/* ---------- экраны ---------- */
+function go(next,id=''){page=next;if(next==='object'){objectId=id;objectTab='subs';openSubs=new Set();expenseSearch='';openObject(id)}if(next==='reports')openObject(report.objectId||(report.objectId=active()[0]?.id||''));draw();scrollTo(0,0)}
+async function openObject(id){
+ if(!id)return;
+ if(!details[id]){const saved=await cacheGet('object:'+id);if(saved&&!details[id]){details[id]=saved;draw()}}
+ loadObject(id);
+}
+function draw(){
+ const estimates=page==='estimates';
+ $('#estimateView').classList.toggle('hidden',!estimates);view.classList.toggle('hidden',estimates);
+ $$('[data-page]').forEach(a=>a.classList.toggle('active',a.dataset.page===page||page==='object'&&a.dataset.page==='objects'));
+ if(estimates)return;
+ const typing=document.activeElement?.id==='expenseSearch'?document.activeElement.selectionStart:null;
+ view.innerHTML=notice()+outboxHtml()+({home:homeHtml,objects:objectsHtml,object:objectHtml,people:peopleHtml,reports:reportsHtml}[page])();
+ if(typing!==null){const input=$('#expenseSearch');input?.focus();input?.setSelectionRange(typing,typing)}
+}
+function stamp(source){return source?.updatedAt?`Данные на ${new Date(source.updatedAt).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}`:''}
+function head(title,source,extra=''){return `<div class="lg-head"><div><h1>${esc(title)}</h1><div class="meta">${loading?'Обновляю…':esc(stamp(source))}</div></div><div class="actions">${extra}<button class="secondary" data-do="refresh" ${loading?'disabled':''}>Обновить</button></div></div>`}
+function notice(){
+ if(!connected())return '<div class="lg-note">Google Таблицы не подключены. <button data-do="settings">Открыть настройки</button></div>';
+ if(problem==='old-script')return '<div class="lg-note">Для учёта нужно обновить скрипт Google. Сметы и журнал работают как раньше.</div>';
+ if(!navigator.onLine)return '';
+ if(problem)return '<div class="lg-note">Google не ответил, показаны прежние данные. <button data-do="refresh">Повторить</button></div>';
+ return '';
+}
+function outboxHtml(){
+ if(!outbox.length)return '';
+ return `<section class="lg-card lg-outbox"><h2>Ещё не в таблице: ${outbox.length}</h2>${outbox.map(x=>{
+  if(x.state==='wait')return `<div class="lg-row"><div>${esc(x.label)}<small>ждёт отправки</small></div><button class="secondary" data-do="drop" data-id="${x.id}">Удалить</button></div>`;
+  const why=x.state==='twin'?`Похоже, уже внесено: ${x.twins.map(t=>`${t.where}, ${t.no}, ${dateText(t.date)}, ${t.supplier} ${t.what}, ${cash(t.sum)}`).map(esc).join('<br>')}`:esc(x.error);
+  return `<div class="lg-row lg-ask"><div>${esc(x.label)}<small>${why}</small></div><div class="lg-buttons"><button class="secondary" data-do="drop" data-id="${x.id}">${x.state==='twin'?'Это повтор, удалить':'Удалить'}</button>${x.state==='twin'?`<button class="primary" data-do="force" data-id="${x.id}">Всё равно внести</button>`:''}</div></div>`}).join('')}</section>`;
+}
+const tiles=list=>`<div class="lg-tiles">${list.map(([label,value,cls])=>`<article class="${cls||''}"><span>${esc(label)}</span><strong>${value}</strong></article>`).join('')}</div>`;
+const emptyText=()=>`<div class="empty"><b>${loading?'Загружаю из Google…':'Данных пока нет'}</b><span>${loading?'':'Появятся после первой загрузки из таблиц.'}</span></div>`;
+
+function homeHtml(){
+ const list=active(),sum=label=>list.reduce((s,o)=>s+tile(o,label),0),owed=(people?.owed||[]).reduce((s,r)=>s+num(r.owed),0);
+ const actions=[['expense','Чек'],['day','Рабочий день'],['payout','Выплата'],['income','Приход денег']];
+ return head('Главная',overview)+`<div class="lg-quick">${actions.map(([k,t])=>`<button class="primary" data-do="add" data-kind="${k}">+ ${t}</button>`).join('')}</div>`+
+  (overview?tiles([['Вложено ваших денег',cash(sum('Вложено ваших денег'))],['Должны заказчики',cash(sum('Должен заказчик')+sum('Заказчик вернёт'))],['Не оплачено поставщикам',cash(sum('Не оплачено поставщикам'))],['К выплате рабочим',people?cash(owed):'…']])+list.map(objectCard).join(''):emptyText());
+}
+function objectCard(o){
+ if(o.problem)return `<div class="lg-card"><h2>${esc(o.title)}</h2><p class="lg-bad">${esc(o.problem)}</p></div>`;
+ const t=o.total||{},open=openSubsOf(o).length;
+ return `<button class="lg-card lg-object" data-do="object" data-id="${esc(o.id)}"><h2>${esc(o.title)}</h2><div class="meta">${open?`в работе: ${open}`:'закрыт'}</div><dl><div><dt>Смета</dt><dd>${cash(t.estimate)}</dd></div><div><dt>Получено</dt><dd>${cash(t.received)}</dd></div><div><dt>Расход</dt><dd>${cash(t.cost)}</dd></div><div><dt>Вложено ваших</dt><dd>${cash(tile(o,'Вложено ваших денег'))}</dd></div></dl></button>`;
+}
+function objectsHtml(){
+ const archive=objects().filter(isArchive);
+ return head('Объекты',overview)+(overview?active().map(objectCard).join('')+(archive.length?`<h2 class="lg-title">Архив</h2>${archive.map(objectCard).join('')}`:''):emptyText());
+}
+const marginOf=s=>num(s.estimate)?num(s.profit)/num(s.estimate):null;
+function objectHtml(){
+ const o=byObject(objectId);if(!o)return head('Объект')+emptyText();
+ const full=details[objectId],tabs=[['subs','Работы'],['expenses','Чеки'],['days','Дни'],['money','Деньги']];
+ return head(o.title,full,`<button class="primary" data-do="report" data-id="${esc(o.id)}">Отчёт</button>`)+
+  tiles((o.tiles||[]).map(t=>[t.label.replace(/, €$/,''),cash(t.value)]))+
+  `<div class="lg-tabs">${tabs.map(([k,t])=>`<button class="${objectTab===k?'active':''}" data-do="tab" data-tab="${k}">${t}</button>`).join('')}</div>`+
+  (objectTab==='subs'?subsHtml(o,full):full?({expenses:expensesHtml,days:daysHtml,money:moneyHtml}[objectTab])(full):emptyText());
+}
+function subsHtml(o,full){
+ // Сначала то, что в работе.
+ return o.subs.map((s,i)=>[s,i]).sort((a,b)=>(a[0].status==='закрыто')-(b[0].status==='закрыто')).map(([s,i])=>{
+  const open=openSubs.has(s.name),margin=marginOf(s),works=(full?.works||[]).filter(w=>w.sub===s.name);
+  const estimate=num(s.estimate)?cash(s.estimate):num(s.draft)?`черновик ${cash(s.draft)}`:'нет сметы';
+  return `<section class="lg-card lg-sub"><button class="lg-subhead" data-do="sub" data-i="${i}" aria-expanded="${open}"><span><b>${esc(s.name)}</b><small class="lg-status ${s.status==='закрыто'?'closed':''}">${esc(s.status)}</small></span><i>${open?'−':'+'}</i></button>
+  <dl><div><dt>Смета</dt><dd>${estimate}</dd></div><div><dt>Получено</dt><dd>${cash(s.received)}</dd></div><div><dt>Расход</dt><dd>${cash(s.cost)}</dd></div><div><dt>Прибыль</dt><dd>${margin===null?'–':`${cash(s.profit)}, ${pct(margin)}`}</dd></div></dl>
+  ${open?`<div class="lg-more"><p>Рабочие ${cash(s.labour)} · Подрядчики ${cash(s.contractors)} · Материалы ${cash(s.materials)}</p>${s.note?`<p class="meta">${esc(s.note)}</p>`:''}
+   ${works.map(w=>`<button class="lg-work" data-do="work" data-row="${w.row}" ${s.status==='закрыто'?'disabled':''}><span>${esc(w.name)}<small>${typeof w.qty==='number'?`${qtyText(w.qty)} ${esc(w.unit)} × ${cash(w.price)}`:'цена не назначена'}</small></span><span class="r">${priced(w)?cash(w.sum):'–'}<small>${esc(w.status)}${typeof w.done==='number'?`, ${pct(w.done)}`:''}</small></span></button>`).join('')||(full?'<p class="meta">Работ нет</p>':'<p class="meta">Загружаю…</p>')}
+   ${s.status==='закрыто'?'':`<div class="lg-buttons"><button class="secondary" data-do="add" data-kind="work" data-sub="${i}">+ Работа</button><button class="secondary" data-do="add" data-kind="expense" data-sub="${i}">+ Чек</button><button class="secondary" data-do="add" data-kind="day" data-sub="${i}">+ День</button></div>`}</div>`:''}</section>`}).join('');
+}
+const recent=rows=>[...rows].sort((a,b)=>String(b.date).localeCompare(String(a.date))||b.row-a.row);
+function rowsHtml(list,make,limit=60){return list.length?`<section class="lg-card">${list.slice(0,limit).map(make).join('')}${list.length>limit?`<p class="meta">Показаны последние ${limit} из ${list.length}</p>`:''}</section>`:'<div class="empty"><b>Записей нет</b></div>'}
+function expensesHtml(o){
+ const q=expenseSearch.trim().toLowerCase(),unpaid=o.expenses.filter(x=>x.paid==='нет');
+ const list=recent(o.expenses).filter(x=>!q||[x.no,x.sub,x.supplier,x.what,x.source,String(x.sum).replace('.',',')].join(' ').toLowerCase().includes(q));
+ const line=x=>`<div class="lg-row"><div><b>${esc(x.supplier||x.type)}</b> ${esc(x.what)}<small>${esc(x.no)} · ${esc(dateText(x.date))} · ${esc(x.sub)} · ${esc(x.type)}</small></div><div class="r">${cash(x.sum)}${x.paid==='нет'?`<button class="secondary" data-do="paid" data-row="${x.row}">Оплачено</button>`:''}</div></div>`;
+ return (unpaid.length&&!q?`<h2 class="lg-title">Не оплачено</h2>${rowsHtml(unpaid,line)}<h2 class="lg-title">Все чеки</h2>`:'')+`<input id="expenseSearch" class="lg-search" placeholder="Поиск: магазин, материал, сумма, номер" value="${esc(expenseSearch)}">`+rowsHtml(list,line);
+}
+function daysHtml(o){return rowsHtml(recent(o.days),x=>`<div class="lg-row"><div><b>${esc(x.worker)}</b> ${esc(x.what)}<small>${esc(dateText(x.date))} · ${esc(x.sub)}</small></div><div class="r">${cash(x.sum)}<small>${qtyText(x.days)} дн.</small></div></div>`)}
+function moneyHtml(o){
+ return `<h2 class="lg-title">Получено</h2>`+rowsHtml(recent(o.income),x=>`<div class="lg-row"><div><b>${esc(x.sub)}</b> ${esc(x.what)}<small>${esc(dateText(x.date))} · ${esc(x.from)}</small></div><div class="r">${cash(x.sum)}</div></div>`)+
+  (o.clientBuys.length?`<h2 class="lg-title">Куплено за заказчика</h2>`+rowsHtml(recent(o.clientBuys),x=>`<div class="lg-row"><div><b>${esc(x.supplier)}</b> ${esc(x.what)}<small>${esc(dateText(x.date))}</small></div><div class="r">${typeof x.returned==='number'?`${cash(x.returned)}<small>вернул</small>`:cash(x.sum)}</div></div>`):'')+
+  (o.split.length?`<h2 class="lg-title">Раздел с КБ</h2><section class="lg-card">${o.split.map(x=>`<div class="lg-row"><div>${esc(x.label.replace(/, €$/,''))}</div><div class="r">${cash(x.value)}</div></div>`).join('')}</section>`:'');
+}
+function peopleHtml(){
+ if(!people)return head('Табель')+emptyText();
+ const owed=people.owed.filter(r=>num(r.owed)||num(r.daysCount));
+ return head('Табель',people,'<button class="primary" data-do="add" data-kind="day">+ День</button><button class="primary" data-do="add" data-kind="payout">+ Выплата</button>')+
+  `<h2 class="lg-title">К выплате, считая с ${esc(dateText(people.since))}</h2>`+rowsHtml(owed,r=>`<div class="lg-row"><div><b>${esc(r.worker)}</b><small>${qtyText(r.daysCount)} дн., начислено ${cash(r.earned)}, выплачено ${cash(r.paidOut)}</small></div><div class="r"><b>${cash(r.owed)}</b></div></div>`)+
+  (people.payouts.length?`<h2 class="lg-title">Выплаты</h2>`+rowsHtml(recent(people.payouts),r=>`<div class="lg-row"><div><b>${esc(r.worker)}</b><small>${esc(dateText(r.date))} · ${esc(r.period)} · подпись: ${esc(r.signed||'нет')}</small></div><div class="r">${cash(r.sum)}</div></div>`):'')+
+  `<h2 class="lg-title">Последние дни</h2>`+rowsHtml(people.timesheet,r=>`<div class="lg-row"><div><b>${esc(r.worker)}</b> ${esc(r.what)}<small>${esc(dateText(r.date))} · ${esc(r.object===r.sub?r.sub:`${r.object}, ${r.sub}`)}</small></div><div class="r">${cash(r.sum)}<small>${qtyText(r.hours)} ч</small></div></div>`);
+}
+
+/* ---------- отчёты ---------- */
+function chosenSubs(o){const all=o.subs.map(s=>s.name),chosen=report.subs?all.filter(n=>report.subs.has(n)):openSubsOf(o).map(s=>s.name);return o.subs.filter(s=>chosen.includes(s.name))}
+// Служебные строки сверки заказчику показываем нейтрально.
+const clientWorkName=w=>num(w.sum)<0&&w.status!=='Отменено'?'Корректировка итога':String(w.name).replace(/^(Основная|Доп):\s*/,'');
+function clientReport(o){
+ const interim=report.stage==='interim',subs=chosenSubs(o),all=subs.length===o.subs.length;let done=0,received=0,estimate=0,skipped=0,unmarked=0;
+ const blocks=subs.map(s=>{
+  const works=o.works.filter(w=>w.sub===s.name),list=works.filter(priced);skipped+=works.length-list.length;
+  received+=num(s.received);
+  const rows=list.map(w=>{const share=interim?doneShare(w):1,sum=round2(w.sum*share);if(interim&&typeof w.done!=='number'&&w.status!=='Выполнено'&&w.status!=='Отменено')unmarked++;estimate+=w.sum;done+=sum;
+   return `<tr><td>${esc(clientWorkName(w))}</td><td class="r">${typeof w.qty==='number'?`${qtyText(w.qty)} ${esc(w.unit)}`:''}</td><td class="r">${typeof w.price==='number'?money(w.price):''}</td><td class="r">${money(w.sum)}</td>${interim?`<td class="r">${pct(share)}</td><td class="r">${money(sum)}</td>`:''}</tr>`}).join('');
+  if(!rows)return '';
+  const total=round2(list.reduce((a,w)=>a+w.sum,0)),ready=round2(list.reduce((a,w)=>a+round2(w.sum*doneShare(w)),0));
+  return `<tbody><tr class="sec"><td colspan="3">${esc(s.name)}</td><td class="r">${money(total)}</td>${interim?`<td></td><td class="r">${money(ready)}</td>`:''}</tr>${rows}</tbody>`}).join('');
+ const buys=all||subs.some(s=>s.status!=='закрыто')?tile(o,'Заказчик вернёт'):0,left=round2(done+buys-received);
+ const warnings=[];
+ if(skipped)warnings.push(`Работ без цены: ${skipped}. В отчёт не вошли, но полученные по ним деньги учтены.`);
+ if(unmarked)warnings.push(`Не отмечена готовность у работ: ${unmarked}. Они посчитаны как 0%. Отметьте процент в объекте.`);
+ if(!interim){const open=subs.filter(s=>s.status!=='закрыто').length;if(open)warnings.push(`Ещё не закрыто подобъектов: ${open}. Конечный отчёт считает их выполненными полностью.`)}
+ if(!blocks)return{html:'',warnings:[...warnings,'В выбранном нет ни одной работы с ценой.']};
+ return{warnings,html:paperHead(o,interim?'Промежуточный отчёт о выполненных работах':'Конечный отчёт о выполненных работах')+
+  `<table><thead><tr><th>Работа</th><th class="r">Объём</th><th class="r">Цена</th><th class="r">Сумма</th>${interim?'<th class="r">Готово</th><th class="r">Выполнено на</th>':''}</tr></thead>${blocks}</table>`+
+  sumBlock([...(interim?[['Всего по смете',estimate]]:[]),['Выполнено работ на',done],...(buys?[['Куплено за заказчика',buys]]:[]),['Получено',received]],[left<0?'Аванс, ещё не закрытый работами':'К оплате',Math.abs(left)])+'<p class="lg-fine">Цены без НДС.</p>'};
+}
+function ownerReport(o){
+ const subs=chosenSubs(o),sum=k=>round2(subs.reduce((a,s)=>a+num(s[k]),0)),withPrice=subs.filter(s=>num(s.estimate)),revenue=round2(withPrice.reduce((a,s)=>a+num(s.estimate),0)),profit=round2(withPrice.reduce((a,s)=>a+num(s.profit),0));
+ const unpaid=o.expenses.filter(x=>x.paid==='нет'&&subs.some(s=>s.name===x.sub)),warnings=[],no=subs.length-withPrice.length;
+ if(no)warnings.push(`Без утверждённой сметы: ${no}. Их расход показан, в прибыль и маржинальность они не входят.`);
+ return{warnings,html:paperHead(o,report.stage==='interim'?'Внутренний отчёт, промежуточный':'Внутренний отчёт, конечный')+
+  `<table class="tight"><thead><tr><th>Подобъект</th><th class="r">Смета</th><th class="r">Получено</th><th class="r">Рабочие</th><th class="r">Подрядчики</th><th class="r">Материалы</th><th class="r">Расход</th><th class="r">Прибыль</th><th class="r">Маржа</th><th class="r">Вам</th></tr></thead><tbody>${subs.map(s=>{const m=marginOf(s);return `<tr><td>${esc(s.name)}<small>${esc(s.status)}</small></td><td class="r">${num(s.estimate)?cash(s.estimate):num(s.draft)?`<small>черновик</small>${cash(s.draft)}`:'–'}</td>${['received','labour','contractors','materials','cost'].map(k=>`<td class="r">${cash(s[k])}</td>`).join('')}<td class="r">${m===null?'–':cash(s.profit)}</td><td class="r">${m===null?'–':pct(m)}</td><td class="r">${m===null?'–':cash(s.mine)}</td></tr>`}).join('')}</tbody></table>`+
+  sumBlock([['Получено',sum('received')],['Весь расход',sum('cost')],['Из него рабочие',sum('labour')],['Не оплачено поставщикам',unpaid.reduce((a,x)=>a+num(x.sum),0)],['Выручка по утверждённым сметам',revenue],['Прибыль по ним',profit],['Маржинальность (прибыль ÷ выручка)',revenue?pct(profit/revenue):'–'],['Доля КБ',round2(withPrice.reduce((a,s)=>a+num(s.kb),0))]],['Вам',round2(withPrice.reduce((a,s)=>a+num(s.mine),0))])};
+}
+const paperHead=(o,title)=>`<header><div>${esc(state.project.company)}</div><div>${new Date().toLocaleDateString('ru-RU')}</div></header><h1>${title}</h1><p>Объект: <b>${esc(o.title)}</b></p>`;
+const sumBlock=(rows,total)=>`<div class="sum">${rows.map(([t,v])=>`<div><span>${t}</span><b>${typeof v==='number'?money(v):v}</b></div>`).join('')}<div class="all"><span>${total[0]}</span><b>${money(total[1])}</b></div></div>`;
+const buildReport=()=>{const o=details[report.objectId];return o?(report.audience==='client'?clientReport(o):ownerReport(o)):null};
+function reportsHtml(){
+ const o=byObject(report.objectId),built=buildReport(),choice=(key,options)=>`<div class="lg-choice">${options.map(([v,t])=>`<button class="${report[key]===v?'active':''}" data-do="set" data-key="${key}" data-value="${v}">${t}</button>`).join('')}</div>`;
+ if(!o)return head('Отчёты')+emptyText();
+ const chosen=new Set(chosenSubs(o).map(s=>s.name));
+ return head('Отчёты',details[report.objectId],`<button class="primary" data-do="print" ${built?.html?'':'disabled'}>PDF / Печать</button>`)+
+  `<section class="lg-card lg-setup"><label>Объект<select id="reportObject">${objects().filter(x=>!x.problem).map(x=>`<option value="${esc(x.id)}" ${x.id===report.objectId?'selected':''}>${esc(x.title)}</option>`).join('')}</select></label>
+  ${choice('audience',[['client','Для заказчика'],['owner','Для вас, с прибылью']])}${choice('stage',[['interim','Промежуточный'],['final','Конечный']])}
+  <details ${report.subs?'open':''}><summary>Что включить: ${chosen.size} из ${o.subs.length}</summary><div class="lg-buttons"><button class="secondary" data-do="pick" data-pick="all">Всё</button><button class="secondary" data-do="pick" data-pick="open">В работе</button><button class="secondary" data-do="pick" data-pick="closed">Закрытые</button></div>${o.subs.map((s,i)=>`<label class="lg-check"><input type="checkbox" data-subcheck="${i}" ${chosen.has(s.name)?'checked':''}><span>${esc(s.name)} <small>${esc(s.status)}</small></span></label>`).join('')}</details></section>`+
+  (built?`${built.warnings.map(w=>`<div class="lg-note">${esc(w)}</div>`).join('')}${report.audience==='owner'?'<div class="lg-note">Внутренний отчёт: себестоимость и доли. Заказчику не отправлять.</div>':''}${built.html?`<div class="lg-paper-wrap"><div class="lg-paper">${built.html}</div></div>`:''}`:emptyText());
+}
+// Общая печать приложения: на экране отчётов печатаем отчёт, на экране сметы смету.
+window.ledgerPrint=()=>{if(page!=='reports')return false;$('#printDoc').innerHTML=buildReport()?.html||'';return true};
+
+/* ---------- внесение ---------- */
+let photo='',form=null;
+function openEntry(kind,preset={}){
+ if(!overview){toast('Сначала загрузите данные из Google');return}
+ photo='';form={kind,...preset};
+ const list=active().filter(o=>!o.problem);
+ form.objectId=preset.objectId||(page==='object'&&list.some(o=>o.id===objectId)?objectId:localStorage.getItem('mesogi-last-object'));
+ if(!list.some(o=>o.id===form.objectId))form.objectId=list[0]?.id||'';
+ $('#entryTitle').textContent={expense:'Чек',day:'Рабочий день',payout:'Выплата рабочему',income:'Приход денег',work:preset.work?'Работа':'Новая работа'}[kind];
+ const f=(label,html)=>`<label>${label}${html}</label>`,date=f('Дата',`<input name="date" type="date" value="${today()}" max="${today()}" required>`),sum=f('Сумма, €','<input name="sum" inputmode="decimal" placeholder="0,00" autocomplete="off" required>');
+ const objectField=f('Объект',`<select name="objectId">${list.map(o=>`<option value="${esc(o.id)}" ${o.id===form.objectId?'selected':''}>${esc(o.title)}</option>`).join('')}${kind==='expense'?`<option value="${TOOL}">Мелкий инструмент, общий</option>`:''}</select>`),subField='<label id="subField">Подобъект<select name="sub" required></select></label>';
+ const workers=Object.keys(people?.rates||{}),recentWorkers=[...new Set((people?.timesheet||[]).map(r=>r.worker))].filter(w=>workers.includes(w)),worker=f('Рабочий',`<select name="worker" required><option value="">Выберите</option>${[...new Set([...recentWorkers,...workers])].map(w=>`<option>${esc(w)}</option>`).join('')}</select>`);
+ const suppliers=[...new Set(Object.values(details).flatMap(o=>o.expenses.map(x=>x.supplier)).filter(Boolean))];
+ const w=preset.work;
+ entryBody.innerHTML={
+  expense:()=>`<label class="lg-photo"><input type="file" id="entryPhoto" accept="image/*"><span id="photoText">Сфотографировать чек или выбрать фото</span><img id="photoPreview" alt="" hidden></label><div class="grid2 keep2">${sum}${date}</div>${f('Магазин или подрядчик',`<input name="supplier" list="supplierHints" autocomplete="off" required><datalist id="supplierHints">${suppliers.map(s=>`<option value="${esc(s)}"></option>`).join('')}</datalist>`)}${f('Что купили','<input name="what" autocomplete="off">')}${objectField}${subField}<div class="grid2 keep2">${f('Тип',`<select name="type">${EXPENSE_TYPES.map(t=>`<option>${t}</option>`).join('')}</select>`)}${f('Кто платил','<select name="payer"><option>Олег</option><option>КБ</option><option>Склад</option></select>')}</div><div class="grid2 keep2">${f('Номер чека','<input name="receipt" autocomplete="off">')}${f('Оплачено','<select name="paid"><option value="да">да</option><option value="нет">ещё нет</option></select>')}</div>`,
+  day:()=>`${worker}<div class="grid2 keep2">${date}${f('Часов','<select name="hours"><option value="8">8, целый день</option><option value="4">4, полдня</option><option value="2">2</option><option value="6">6</option><option value="10">10</option></select>')}</div>${objectField}${subField}${f('Что делал','<input name="what" autocomplete="off">')}`,
+  payout:()=>`${worker}<div class="grid2 keep2">${sum}${date}</div>${f('За какой период','<input name="period" autocomplete="off" placeholder="например, 19–25.12">')}<label class="lg-check"><input type="checkbox" name="signed"><span>Подпись получена</span></label>`,
+  income:()=>`<div class="grid2 keep2">${sum}${date}</div>${objectField}${subField}${f('От кого','<select name="from"><option>Заказчик</option><option>КБ (Кирилл)</option></select>')}${f('За что','<input name="what" autocomplete="off" placeholder="аванс, платёж, наличные">')}`,
+  work:()=>`${w?`<p class="meta">${esc(w.sub)}</p>`:objectField+subField}${f('Работа',`<input name="name" value="${esc(w?.name)}" required autocomplete="off">`)}<div class="grid3 keep3">${f('Кол-во',`<input name="qty" inputmode="decimal" value="${w&&typeof w.qty==='number'?String(w.qty).replace('.',','):''}">`)}${f('Ед.',`<input name="unit" value="${esc(w?.unit)}">`)}${f('Цена, €',`<input name="price" inputmode="decimal" value="${w&&typeof w.price==='number'?String(w.price).replace('.',','):''}">`)}</div><div class="grid2 keep2">${f('Статус',`<select name="status">${WORK_STATUSES.map(s=>`<option ${s===(w?.status||'В работе')?'selected':''}>${s}</option>`).join('')}</select>`)}${f('Готово, %',`<input name="done" inputmode="numeric" value="${w&&typeof w.done==='number'?Math.round(w.done*100):''}" placeholder="0–100">`)}</div><p class="meta">Цена заказчику без НДС. Она сразу попадает в «Смету» объекта.</p>`
+ }[kind]();
+ fillSubs();closeModals();modal.classList.add('open');modal.scrollTop=0;
+}
+function fillSubs(){
+ const select=entryBody.querySelector('[name=sub]');if(!select)return;
+ const field=$('#subField'),id=entryBody.querySelector('[name=objectId]').value,tool=id===TOOL;
+ field.classList.toggle('hidden',tool);select.required=!tool;if(tool)return;
+ const o=byObject(id),names=openSubsOf(o).map(s=>s.name);
+ if(form.kind==='income'&&(o.tiles||[]).some(t=>t.label===ADVANCE))names.unshift(ADVANCE);
+ const buys=form.kind==='expense'&&(o.tiles||[]).some(t=>t.label.startsWith('Заказчик вернёт'));
+ select.innerHTML=(names.length===1&&!buys?'':'<option value="">Выберите</option>')+names.map(n=>`<option ${n===form.sub?'selected':''}>${esc(n)}</option>`).join('')+(buys?'<option value="#client">Куплено за заказчика, он вернёт</option>':'');
+}
+async function readPhoto(file){
+ const img=await createImageBitmap(file,{imageOrientation:'from-image'}),k=Math.min(1,1600/Math.max(img.width,img.height)),c=document.createElement('canvas');
+ c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);c.getContext('2d').drawImage(img,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.72);
+}
+async function submitEntry(){
+ const v=Object.fromEntries(new FormData($('#entryForm'))),kind=form.kind,sum=round2(parseNum(v.sum));
+ if('sum' in v&&!(sum>0))return toast('Укажите сумму');
+ const o=v.objectId&&byObject(v.objectId),place=[o?.title,v.sub==='#client'?'за заказчика':v.sub].filter(Boolean).join(', ');let action,entry,label;
+ if(kind==='expense'){
+  const where=v.objectId===TOOL?TOOL:v.sub==='#client'?'clientBuy':'expense';
+  action='addExpense';entry={place:where,objectId:where===TOOL?'':v.objectId,sub:where==='expense'?v.sub:'',date:v.date,sum,supplier:v.supplier,what:v.what,type:v.type,payer:v.payer,paid:v.paid==='да',receipt:v.receipt,photo};
+  label=`Чек ${v.supplier}, ${money(sum)}, ${where===TOOL?'мелкий инструмент':place}`;
+ }else if(kind==='day'){action='addDay';entry={worker:v.worker,date:v.date,hours:+v.hours,objectId:v.objectId,sub:v.sub,what:v.what};label=`День ${v.worker}, ${dateText(v.date)}, ${v.hours} ч, ${place}`}
+ else if(kind==='payout'){action='addPayout';entry={worker:v.worker,sum,date:v.date,period:v.period,signed:!!v.signed};label=`Выплата ${v.worker}, ${money(sum)}`}
+ else if(kind==='income'){action='addIncome';entry={sum,date:v.date,objectId:v.objectId,sub:v.sub,from:v.from,what:v.what};label=`Приход ${money(sum)}, ${place}`}
+ else{
+  const w=form.work,has=x=>String(x??'').trim()!=='',next={name:v.name.trim(),unit:v.unit.trim(),status:v.status};
+  if(has(v.qty))next.qty=parseNum(v.qty);if(has(v.price))next.price=parseNum(v.price);if(has(v.done))next.done=parseNum(v.done)/100;
+  if(next.status==='Выполнено'&&!has(v.done))next.done=1;
+  if(next.done<0||next.done>1)return toast('Готовность от 0 до 100');
+  if(('qty' in next)!==('price' in next))return toast('Для суммы нужны и количество, и цена');
+  if(w){Object.keys(next).forEach(k=>{if(next[k]===w[k])delete next[k]});if(!Object.keys(next).length){closeModals();return}
+   action='updateWork';entry={...next,objectId,no:w.no,was:w.name};label=`Работа № ${w.no}, ${w.name}`}
+  else{action='addWork';entry={...next,objectId:v.objectId,sub:v.sub};label=`Новая работа ${v.name}, ${place}`}
+ }
+ if(v.objectId&&v.objectId!==TOOL)localStorage.setItem('mesogi-last-object',v.objectId);
+ if(await enqueue(action,entry,label))closeModals();
+}
+$('#entryForm').onsubmit=e=>{e.preventDefault();const b=$('#entrySubmit');if(b.disabled)return;b.disabled=true;submitEntry().finally(()=>{b.disabled=false})};
+entryBody.addEventListener('change',async e=>{
+ if(e.target.name==='objectId')return fillSubs();
+ if(e.target.id!=='entryPhoto'||!e.target.files[0])return;
+ const button=$('#entrySubmit');button.disabled=true;
+ try{photo=await readPhoto(e.target.files[0]);const img=$('#photoPreview');img.src=photo;img.hidden=false;$('#photoText').textContent='Фото приложено. Нажмите, чтобы заменить'}
+ catch(err){console.warn(err);photo='';toast('Фото не читается, выберите другое')}finally{button.disabled=false}
+});
+
+/* ---------- нажатия ---------- */
+const actions={
+ refresh,settings:openSyncSettings,
+ add:d=>{const sub=d.sub!==undefined?byObject(objectId).subs[+d.sub].name:undefined;openEntry(d.kind,sub?{objectId,sub}:{})},
+ object:d=>go('object',d.id),
+ tab:d=>{objectTab=d.tab;draw()},
+ sub:d=>{const n=byObject(objectId).subs[+d.i].name;openSubs.has(n)?openSubs.delete(n):openSubs.add(n);draw()},
+ work:d=>openEntry('work',{objectId,work:details[objectId].works.find(w=>w.row===+d.row)}),
+ paid:d=>{const x=details[objectId].expenses.find(r=>r.row===+d.row);if(confirm(`Отметить оплаченным: ${x.supplier}, ${money(x.sum)}?`))enqueue('setPaid',{objectId,no:x.no,sum:x.sum},`Оплачен чек ${x.no}, ${x.supplier}, ${money(x.sum)}`)},
+ report:d=>{report.objectId=d.id;report.subs=null;go('reports')},
+ set:d=>{report[d.key]=d.value;draw()},
+ pick:d=>{const o=byObject(report.objectId);report.subs=new Set(o.subs.filter(s=>d.pick==='all'||(s.status==='закрыто')===(d.pick==='closed')).map(s=>s.name));draw()},
+ print:()=>window.print(),
+ force:d=>decide(d.id,true),
+ drop:d=>{const x=outbox.find(i=>i.id===d.id);if(x&&(x.state==='twin'||confirm(`Удалить запись, не внося в таблицу?\n${x.label}`)))decide(d.id,false)}
+};
+view.addEventListener('click',e=>{const b=e.target.closest('[data-do]');if(b&&!b.disabled)actions[b.dataset.do](b.dataset)});
+view.addEventListener('input',e=>{if(e.target.id==='expenseSearch'){expenseSearch=e.target.value;draw()}});
+view.addEventListener('change',e=>{
+ if(e.target.id==='reportObject'){report.objectId=e.target.value;report.subs=null;draw();openObject(report.objectId)}
+ if(e.target.dataset.subcheck!==undefined){const o=byObject(report.objectId),name=o.subs[+e.target.dataset.subcheck].name;report.subs=new Set(chosenSubs(o).map(s=>s.name));e.target.checked?report.subs.add(name):report.subs.delete(name);draw()}
+});
+$$('[data-page]').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();go(a.dataset.page)}));
+$('#bottomAdd').onclick=()=>openEntry('expense');
+window.addEventListener('online',()=>{draw();send().then(()=>loadOverview())});
+window.addEventListener('offline',draw);
+// Вернулись в приложение: отправляем накопленное и обновляем цифры, если им больше пяти минут.
+document.addEventListener('visibilitychange',()=>{if(document.hidden)return;send().then(()=>{if(Date.now()-Date.parse(overview?.updatedAt||0)>300000)refresh()})});
+setInterval(()=>{if(!document.hidden&&outbox.some(x=>x.state==='wait'))send()},30000);
+window.ledgerReload=refresh;
+
+(async()=>{
+ draw();
+ const [o,p,items]=await Promise.all([cacheGet('overview'),cacheGet('people'),store('outbox','readonly',s=>s.getAll()).catch(()=>[])]);
+ overview=overview||o||null;people=people||p||null;outbox=[...(items||[]),...outbox].sort((a,b)=>a.createdAt-b.createdAt);
+ draw();await send();await refresh();
+})();
+})();
