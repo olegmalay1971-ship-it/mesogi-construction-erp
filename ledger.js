@@ -52,12 +52,14 @@ const loadPeople=()=>load('people',async()=>{people=await ask('people');await ca
 const loadObject=id=>load(id,async()=>{const data=await ask('ledger',{objectId:id});if(data.error)throw new Error(data.error);details[id]=data;await cachePut('object:'+id,data)});
 async function refresh(){
  if(sending)await sending;
+ // Открытую смету обновляем первой: на неё сейчас и смотрят.
+ if(page==='estimate'&&est.page){await loadObject(est.page);if(problem)return}
  await loadOverview();
  if(problem)return;
  await loadPeople();
  if(page==='journal'){for(const o of journalObjects())await loadObject(o.id);return}
  if(page==='estimates'){for(const o of estObjects())await loadObject(o.id);return}
- if(page==='estimate')return loadObject(est.objectId);
+ if(page==='estimate')return;
  if(page==='drill'){if(drill.key==='unpaid')for(const o of drillObjects())await loadObject(o.id);return}
  const id=page==='object'||page==='sub'?objectId:page==='reports'?report.objectId:'';
  if(id)await loadObject(id);
@@ -693,8 +695,8 @@ $$('[data-page]').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();g
 $('#bottomAdd').onclick=()=>openEntry('expense');
 window.addEventListener('online',()=>{draw();send().then(()=>loadOverview())});
 window.addEventListener('offline',draw);
-// Вернулись в приложение: отправляем накопленное и обновляем цифры, если им больше пяти минут.
-document.addEventListener('visibilitychange',()=>{if(document.hidden)return;send().then(()=>{if(Date.now()-Date.parse(overview?.updatedAt||0)>300000)refresh()})});
+// Вернулись в приложение: отправляем накопленное и обновляем цифры, если им больше минуты.
+document.addEventListener('visibilitychange',()=>{if(document.hidden)return;send().then(()=>{if(Date.now()-Date.parse(overview?.updatedAt||0)>60000)refresh()})});
 setInterval(()=>{if(!document.hidden&&outbox.some(x=>x.state==='wait'))send()},30000);
 window.ledgerReload=refresh;
 
