@@ -163,8 +163,29 @@ const emptyText=()=>`<div class="empty"><b>${loading?'Загружаю из Goog
 function homeHtml(){
  const list=active(),sum=label=>list.reduce((s,o)=>s+tile(o,label),0),owed=(people?.owed||[]).reduce((s,r)=>s+num(r.owed),0);
  const actions=[['expense','Чек'],['day','Рабочий день'],['payout','Выплата'],['income','Приход денег']];
- return head('Главная',overview)+`<h2 class="lg-title">Что внести</h2><div class="lg-quick">${actions.map(([k,t])=>`<button class="primary" data-do="add" data-kind="${k}">+ ${t}</button>`).join('')}</div>`+
+ return head('Главная',overview)+`<h2 class="lg-title">Что внести</h2><div class="lg-quick">${actions.map(([k,t])=>`<button class="primary" data-do="add" data-kind="${k}">+ ${t}</button>`).join('')}</div>`+planHtml()+
   (overview?'<h2 class="lg-title">Деньги сейчас. Нажмите на цифру, чтобы увидеть, из чего она</h2>'+tiles([['Вложено ваших денег',cash(sum('Вложено')),'invested','потрачено больше, чем получено'],['Должны заказчики',cash(sum('Должен заказчик')+sum('Заказчик вернёт')),'due','по утверждённым сметам и покупкам'],['Не оплачено поставщикам',cash(sum('Не оплачено поставщикам')),'unpaid','материалы и подрядчики'],['К выплате рабочим',people?cash(owed):'…','wages',people?`за дни с ${dateText(people.since)}`:'']])+'<h2 class="lg-title">Объекты</h2>'+list.map(objectCard).join(''):emptyText());
+}
+/* ---------- план на завтра ---------- */
+const dayShift=(iso,n)=>{const d=new Date(iso+'T12:00');d.setDate(d.getDate()+n);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
+const plans=()=>{const busy=new Set(outbox.filter(x=>x.state!=='bad').map(x=>x.entry.planId).filter(Boolean));return (people?.plans||[]).filter(p=>!busy.has(p.id)).sort((a,b)=>String(a.date).localeCompare(String(b.date))||a.row-b.row)};
+const planObject=p=>objects().find(o=>o.title===p.object);
+function planHtml(){
+ if(!overview||!people?.plans)return '';
+ const list=plans(),dates=[...new Set(list.map(p=>p.date))],near={[today()]:'Сегодня',[dayShift(today(),1)]:'Завтра'};
+ return `<h2 class="lg-title">План на завтра</h2><section class="lg-card lg-plan">${dates.map(date=>`<p class="lg-plan-day">${near[date]?near[date]+', ':''}${esc(dateText(date))}, ${weekday(date)}</p>`+list.filter(p=>p.date===date).map(p=>`<div class="lg-row"><div><b>${esc(p.worker)}</b> ${esc(p.what)}<small>${esc(p.object)} · ${esc(p.sub)} · ${qtyText(p.hours)} ч</small></div><div class="lg-buttons">${date<=today()?`<button class="primary" data-do="plandone" data-id="${esc(p.id)}">Отработан</button><button class="secondary" data-do="planedit" data-id="${esc(p.id)}">Изменить</button>`:''}<button class="secondary" data-do="plandrop" data-id="${esc(p.id)}">${date<=today()?'Не вышел':'Убрать'}</button></div></div>`).join('')).join('')||'<p class="meta">Пока никого. В расходы план не идёт, пока вы не отметите день отработанным.</p>'}<button class="secondary lg-wide" data-do="planadd">+ Запланировать день</button></section>`;
+}
+const planActions={
+ planadd:()=>openEntry('day',{plan:true}),
+ planedit:d=>{const p=plans().find(x=>x.id===d.id);openEntry('day',{planned:p,worker:p.worker,objectId:planObject(p)?.id,sub:p.sub})},
+ plandone:d=>{const p=plans().find(x=>x.id===d.id),o=planObject(p);if(!o)return toast('Объект из плана не найден');enqueue('addDay',{worker:p.worker,date:p.date,hours:num(p.hours),objectId:o.id,sub:p.sub,what:p.what,planId:p.id},`День ${p.worker}, ${dateText(p.date)}, ${qtyText(p.hours)} ч, ${o.title}, ${p.sub}`)},
+ plandrop:d=>{const p=plans().find(x=>x.id===d.id);if(confirm(`Убрать из плана: ${p.worker}, ${dateText(p.date)}, ${p.sub}?`))enqueue('cancelPlan',{planId:p.id},`Убран план ${p.worker}, ${dateText(p.date)}`)},
+};
+// Будущая дата в «Рабочем дне» значит план: в расходы такой день не идёт.
+function markPlan(){
+ if(form.kind!=='day')return;
+ const plan=entryBody.querySelector('[name=date]').value>today();
+ $('#entryTitle').textContent=plan?'План на день':'Рабочий день';$('#entrySubmit').textContent=plan?'Запланировать':'Внести';$('#planHint').hidden=!plan;
 }
 function objectCard(o){
  if(o.problem)return `<div class="lg-card"><h2>${esc(o.title)}</h2><p class="lg-bad">${esc(o.problem)}</p></div>`;
@@ -566,7 +587,7 @@ const estimateActions={
 
 /* ---------- инструкция ---------- */
 const HELP=[
- ['Каждый день',['<b>Купили что-то.</b> Кнопка «+ Чек» внизу. Сфотографируйте чек, впишите сумму и магазин, выберите объект и работу. Нажмите «Внести».','<b>Рабочий отработал день.</b> Главная, «+ Рабочий день». Выберите рабочего, часы и работу. Ставка подставится сама.','<b>Отдали деньги рабочему.</b> Главная, «+ Выплата».','<b>Заказчик заплатил.</b> Главная, «+ Приход денег».']],
+ ['Каждый день',['<b>Купили что-то.</b> Кнопка «+ Чек» внизу. Сфотографируйте чек, впишите сумму и магазин, выберите объект и работу. Нажмите «Внести».','<b>Рабочий отработал день.</b> Главная, «+ Рабочий день». Выберите рабочего, часы и работу. Ставка подставится сама.','<b>План на завтра.</b> Главная, «+ Запланировать день». В расходы он не идёт. Вечером нажмите «Отработан», и день запишется. «Изменить», если часы другие, «Не вышел», если рабочего не было.','<b>Отдали деньги рабочему.</b> Главная, «+ Выплата».','<b>Заказчик заплатил.</b> Главная, «+ Приход денег».']],
  ['Посмотреть деньги',['На «Главной» четыре цифры. Нажмите на любую, откроется список, из чего она сложилась. Нажмите на строку списка, откроется сама работа: чеки, дни рабочих и оплаты.','<b>Вложено ваших денег:</b> работы, где вы потратили больше, чем получили.','<b>Должны заказчики:</b> утверждённая смета минус оплаты, плюс покупки за заказчика.','<b>Не оплачено поставщикам:</b> счета, которые ещё не закрыты. Оплатили, нажмите «Оплачено».','<b>К выплате рабочим:</b> кому сколько и за какие дни.']],
  ['Объект',['«Объекты», выберите объект. Нажмите на работу, увидите её состав и расходы.','<b>Цена заказчику.</b> Нажмите на строку внутри работы, впишите количество и цену. Пока цены нет, в смете стоит «черновик» или «нет сметы», и прибыль не считается.','<b>Готовность.</b> «Журнал работ», «Что сделано»: нажмите на работу, впишите «Готово, %». Без него промежуточный отчёт считает работу за 0%.']],
  ['Журнал работ',['Заполняется сам. <b>По дням:</b> кто, где и что делал, из записей «Рабочий день».','<b>Что сделано:</b> готовность каждой работы в процентах. Нажмите на работу, чтобы отметить.']],
@@ -661,14 +682,17 @@ function openEntry(kind,preset={}){
  const known=[...new Set(Object.values(details).flatMap(o=>o.income.map(x=>x.from)).filter(Boolean))],payers=['Заказчик',...known.filter(x=>x!=='Заказчик'),...(known.some(x=>x.startsWith('КБ'))?[]:['КБ'])];
  entryBody.innerHTML={
   expense:()=>`<label class="lg-photo"><input type="file" id="entryPhoto" accept="image/*"><span id="photoText">Сфотографировать чек или выбрать фото</span><img id="photoPreview" alt="" hidden></label><div class="grid2 keep2">${sum}${date}</div>${f('Магазин или подрядчик',`<input name="supplier" list="supplierHints" autocomplete="off" required><datalist id="supplierHints">${suppliers.map(s=>`<option value="${esc(s)}"></option>`).join('')}</datalist>`)}${f('Что купили','<input name="what" autocomplete="off">')}${objectField}${subField}<div class="grid2 keep2">${f('Тип',`<select name="type">${EXPENSE_TYPES.map(t=>`<option>${t}</option>`).join('')}</select>`)}${f('Кто платил','<select name="payer"><option>Олег</option><option>КБ</option><option>Склад</option></select>')}</div><div class="grid2 keep2">${f('Номер чека','<input name="receipt" autocomplete="off">')}${f('Оплачено','<select name="paid"><option value="да">да</option><option value="нет">ещё нет</option></select>')}</div>`,
-  day:()=>`${worker}<div class="grid2 keep2">${date}${f('Часов','<select name="hours"><option value="8">8, целый день</option><option value="4">4, полдня</option><option value="2">2</option><option value="6">6</option><option value="10">10</option></select>')}</div>${objectField}${subField}${f('Что делал','<input name="what" autocomplete="off">')}`,
+  day:()=>`${worker}<div class="grid2 keep2">${date.replace(`max="${today()}"`,preset.planned?`max="${today()}"`:`max="${dayShift(today(),30)}"`)}${f('Часов','<select name="hours"><option value="8">8, целый день</option><option value="4">4, полдня</option><option value="2">2</option><option value="6">6</option><option value="10">10</option></select>')}</div>${objectField}${subField}${f('Что делал','<input name="what" autocomplete="off">')}<p class="meta" id="planHint" hidden>Это план. В расходы он не идёт, пока вы не отметите день отработанным на «Главной».</p>`,
   payout:()=>`${worker}<div class="grid2 keep2">${sum}${date}</div>${f('За какой период','<input name="period" autocomplete="off" placeholder="например, 19–25.12">')}<label class="lg-check"><input type="checkbox" name="signed"><span>Подпись получена</span></label>`,
   income:()=>`<div class="grid2 keep2">${sum}${date}</div>${objectField}${subField}${f('От кого',`<select name="from">${payers.map(x=>`<option>${esc(x)}</option>`).join('')}</select>`)}${f('За что','<input name="what" autocomplete="off" placeholder="аванс, платёж, наличные">')}`,
   work:()=>`${w?`<p class="meta">${esc(w.sub)}</p>`:objectField+subField}${f('Работа',`<input name="name" value="${esc(w?.name)}" required autocomplete="off">`)}<div class="grid3 keep3">${f('Кол-во',`<input name="qty" inputmode="decimal" value="${w&&typeof w.qty==='number'?String(w.qty).replace('.',','):''}">`)}${f('Ед.',`<input name="unit" value="${esc(w?.unit)}">`)}${f('Цена, €',`<input name="price" inputmode="decimal" value="${w&&typeof w.price==='number'?String(w.price).replace('.',','):''}">`)}</div><div class="grid2 keep2">${f('Статус',`<select name="status">${WORK_STATUSES.map(s=>`<option ${s===(w?.status||'В работе')?'selected':''}>${s}</option>`).join('')}</select>`)}${f('Готово, %',`<input name="done" inputmode="numeric" value="${w&&typeof w.done==='number'?Math.round(w.done*100):''}" placeholder="0–100">`)}</div><p class="meta">Цена заказчику без НДС. Она сразу попадает в «Смету» объекта.</p>`
  }[kind]();
+ if(preset.plan)entryBody.querySelector('[name=date]').value=dayShift(today(),1);
+ if(preset.planned){const p=preset.planned,hours=entryBody.querySelector('[name=hours]');if(![...hours.options].some(x=>+x.value===num(p.hours)))hours.add(new Option(qtyText(p.hours),p.hours));hours.value=String(p.hours);entryBody.querySelector('[name=date]').value=p.date;entryBody.querySelector('[name=what]').value=p.what}
  if(preset.worker)entryBody.querySelector('[name=worker]').value=preset.worker;
  if(preset.sum)entryBody.querySelector('[name=sum]').value=String(preset.sum).replace('.',',');
- fillSubs();closeModals();modal.classList.add('open');modal.scrollTop=0;
+ fillSubs();markPlan();closeModals();modal.classList.add('open');modal.scrollTop=0;
+ if(form.objectId&&entryBody.querySelector('[name=objectId]'))recallObject(form.objectId);
 }
 function fillSubs(){
  const select=entryBody.querySelector('[name=sub]');if(!select)return;
@@ -677,7 +701,25 @@ function fillSubs(){
  const o=byObject(id),names=openSubsOf(o).map(s=>s.name);
  if(form.kind==='income'&&(o.tiles||[]).some(t=>t.label===ADVANCE))names.unshift(ADVANCE);
  const buys=form.kind==='expense'&&(o.tiles||[]).some(t=>t.label.startsWith('Заказчик вернёт'));
- select.innerHTML=(names.length===1&&!buys?'':'<option value="">Выберите</option>')+names.map(n=>`<option ${n===form.sub?'selected':''}>${esc(n)}</option>`).join('')+(buys?'<option value="#client">Куплено за заказчика, он вернёт</option>':'');
+ select.innerHTML=(names.length===1&&!buys?'':'<option value="">Выберите</option>')+subOptions(id,names)+(buys?'<option value="#client">Куплено за заказчика, он вернёт</option>':'');
+}
+// Работы, на которые недавно записывали дни, чеки или план, стоят первыми.
+function recentSubs(id){
+ const last=new Map(),from=dayShift(today(),-30),title=objects().find(o=>o.id===id)?.title,see=(sub,date)=>{if(date>=from&&date>(last.get(sub)||''))last.set(sub,date)};
+ (people?.timesheet||[]).filter(x=>x.object===title).forEach(x=>see(x.sub,x.date));plans().filter(x=>x.object===title).forEach(x=>see(x.sub,x.date));
+ (details[id]?.days||[]).forEach(x=>see(x.sub,x.date));(details[id]?.expenses||[]).forEach(x=>see(x.sub,x.date));
+ return [...last].sort((a,b)=>b[1].localeCompare(a[1])).map(x=>x[0]);
+}
+function subOptions(id,names){
+ const option=n=>`<option ${n===form.sub?'selected':''}>${esc(n)}</option>`,first=recentSubs(id).filter(n=>names.includes(n)).slice(0,6),rest=names.filter(n=>!first.includes(n));
+ return first.length&&rest.length?`<optgroup label="Недавние">${first.map(option).join('')}</optgroup><optgroup label="Остальные">${rest.map(option).join('')}</optgroup>`:names.map(option).join('');
+}
+// Чеки объекта, который ещё не открывали, берём из сохранённой копии, чтобы и они подняли работу вверх.
+async function recallObject(id){
+ if(id===TOOL||details[id])return;
+ const job=form,saved=await cacheGet('object:'+id);if(!saved||details[id])return;
+ details[id]=saved;
+ if(form===job&&modal.classList.contains('open')&&entryBody.querySelector('[name=objectId]')?.value===id&&!entryBody.querySelector('[name=sub]').value)fillSubs();
 }
 async function readPhoto(file){
  const img=await createImageBitmap(file,{imageOrientation:'from-image'}),k=Math.min(1,1600/Math.max(img.width,img.height)),c=document.createElement('canvas');
@@ -692,7 +734,7 @@ async function submitEntry(){
   const where=v.objectId===TOOL?TOOL:v.sub==='#client'?'clientBuy':'expense';
   action='addExpense';entry={place:where,objectId:where===TOOL?'':v.objectId,sub:where==='expense'?v.sub:'',date:v.date,sum,supplier:v.supplier,what:v.what,type:v.type,payer:v.payer,paid:v.paid==='да',receipt:v.receipt,photo};
   label=`Чек ${v.supplier}, ${money(sum)}, ${where===TOOL?'мелкий инструмент':place}`;
- }else if(kind==='day'){action='addDay';entry={worker:v.worker,date:v.date,hours:+v.hours,objectId:v.objectId,sub:v.sub,what:v.what};label=`День ${v.worker}, ${dateText(v.date)}, ${v.hours} ч, ${place}`}
+ }else if(kind==='day'){const plan=v.date>today();action=plan?'addPlan':'addDay';entry={worker:v.worker,date:v.date,hours:+v.hours,objectId:v.objectId,sub:v.sub,what:v.what};if(form.planned)entry.planId=form.planned.id;label=`${plan?'План':'День'} ${v.worker}, ${dateText(v.date)}, ${v.hours} ч, ${place}`}
  else if(kind==='payout'){action='addPayout';entry={worker:v.worker,sum,date:v.date,period:v.period,signed:!!v.signed};label=`Выплата ${v.worker}, ${money(sum)}`}
  else if(kind==='income'){action='addIncome';entry={sum,date:v.date,objectId:v.objectId,sub:v.sub,from:v.from,what:v.what};label=`Приход ${money(sum)}, ${place}`}
  else{
@@ -710,7 +752,8 @@ async function submitEntry(){
 }
 $('#entryForm').onsubmit=e=>{e.preventDefault();const b=$('#entrySubmit');if(b.disabled)return;b.disabled=true;submitEntry().finally(()=>{b.disabled=false})};
 entryBody.addEventListener('change',async e=>{
- if(e.target.name==='objectId')return fillSubs();
+ if(e.target.name==='objectId'){fillSubs();return recallObject(e.target.value)}
+ if(e.target.name==='date')return markPlan();
  if(e.target.id!=='entryPhoto'||!e.target.files[0])return;
  const button=$('#entrySubmit');button.disabled=true;
  try{photo=await readPhoto(e.target.files[0]);const img=$('#photoPreview');img.src=photo;img.hidden=false;$('#photoText').textContent='Фото приложено. Нажмите, чтобы заменить'}
@@ -732,7 +775,7 @@ const actions={
  price:d=>{const works=d.kind==='works',x=d.id?byId(state.library[d.kind],d.id):null;works?openLibraryWorkEditor(x):openMaterialEditor(x)},
  openjournal:()=>go('journal'),journal:d=>{journal.tab=d.tab;draw()},moredays:()=>{journal.days+=14;draw()},
  progress:d=>{objectId=d.id;openEntry('work',{objectId,work:details[objectId].works.find(w=>w.row===+d.row)})},
- ...estimateActions,...pdfActions,
+ ...estimateActions,...pdfActions,...planActions,
  force:d=>decide(d.id,true),
  drop:d=>{const x=outbox.find(i=>i.id===d.id);if(x&&(x.state==='twin'||confirm(`Удалить запись, не внося в таблицу?\n${x.label}`)))decide(d.id,false)}
 };

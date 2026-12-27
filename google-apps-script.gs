@@ -324,7 +324,8 @@ const LEDGER_ACTIONS = {
   ledgers: readLedgers_, ledger: readLedger_, people: readPeople_,
   addExpense: addExpense_, addDay: addDay_, addPayout: addPayout_, addIncome: addIncome_,
   addWork: addWork_, updateWork: updateWork_, setPaid: setPaid_,
-  saveEstimate: saveEstimate_, approveEstimate: approveEstimate_, reopenEstimate: reopenEstimate_, addObject: addObject_
+  saveEstimate: saveEstimate_, approveEstimate: approveEstimate_, reopenEstimate: reopenEstimate_, addObject: addObject_,
+  addPlan: addPlan_, cancelPlan: cancelPlan_
 };
 const LEDGER_READS = ['ledgers', 'ledger', 'people'];
 const SUMMARY_FIELDS = {
@@ -346,6 +347,9 @@ const INCOME_FIELDS = { '№': 'no', 'Дата': 'date', 'Подобъект': '
 const CLIENT_BUY_FIELDS = { '№': 'no', 'Дата': 'date', 'Кому заплатили': 'supplier', 'За что': 'what', 'Заплачено вами, €': 'sum', 'Вернул заказчик, €': 'returned', 'Откуда': 'source' };
 const TOOL_FIELDS = { 'Дата': 'date', 'Магазин': 'supplier', 'Что купили': 'what', 'Сумма с НДС, €': 'sum', 'Откуда': 'source' };
 const TIMESHEET_FIELDS = { 'Дата': 'date', 'Рабочий': 'worker', 'Объект': 'object', 'Подобъект': 'sub', 'Часов': 'hours', 'Дней': 'days', 'Ставка, €': 'rate', 'Начислено, €': 'sum', 'Что делал': 'what' };
+// План дней лежит отдельно от «Табеля» и в расходы не идёт, пока день не отработан.
+const PLAN_TAB = 'План', PLAN_OPEN = 'план';
+const PLAN_FIELDS = { 'Дата': 'date', 'Рабочий': 'worker', 'Объект': 'object', 'Подобъект': 'sub', 'Часов': 'hours', 'Что делать': 'what', 'Состояние': 'state', 'ID': 'id' };
 const PAYOUT_FIELDS = { 'Дата': 'date', 'Рабочий': 'worker', 'Сумма, €': 'sum', 'За какой период': 'period', 'Подпись есть': 'signed' };
 
 // Ошибка в данных возвращается текстом для экрана, а не падением скрипта.
@@ -551,7 +555,8 @@ function readPeople_() {
     ok: true, updatedAt: new Date().toISOString(), since: isoDate_(since, zone), rates: rates_(general),
     owed: owed.filter(r => r.worker !== 'Итого'),
     timesheet: table_(general, 'Табель', TIMESHEET_FIELDS).rows.sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 200),
-    payouts: table_(general, 'Выплаты', PAYOUT_FIELDS).rows
+    payouts: table_(general, 'Выплаты', PAYOUT_FIELDS).rows,
+    plans: openPlans_(table_(general, PLAN_TAB, PLAN_FIELDS, true))
   };
 }
 
@@ -660,6 +665,7 @@ function addDay_(entry) {
   }
   // День идёт в две таблицы. Если вторая не записалась, повтор допишет только её.
   if (!half) {
+    if (entry.planId) closePlan_(general, entry.planId, 'отработан');
     appendRow_(timesheet, {
       date: date, worker: entry.worker, object: summary.title, sub: entry.sub, hours: hours, rate: rate, what: entry.what || '',
       days: r => '=' + letter_(timesheet, 'hours') + r + '/8', sum: r => '=' + letter_(timesheet, 'days') + r + '*' + letter_(timesheet, 'rate') + r
@@ -672,6 +678,37 @@ function addDay_(entry) {
     sum: r => '=' + letter_(days, 'days') + r + '*' + letter_(days, 'rate') + r
   });
   return rememberEntry_(entry.id, { ok: true, no: String(no), row: row, sum: round2_(hours / 8 * rate) });
+}
+function openPlans_(table) { return table ? table.rows.filter(r => r.state === PLAN_OPEN) : []; }
+function closePlan_(general, id, state) {
+  const table = table_(general, PLAN_TAB, PLAN_FIELDS, true), plan = openPlans_(table).find(r => r.id === id);
+  if (plan) setCells_(table, plan.row, { state: state });
+  return plan;
+}
+function addPlan_(entry) {
+  const date = dateSerial_(entry.date), hours = number_(entry.hours);
+  if (!(hours > 0) || hours > 24) fail_('Проверьте часы');
+  const general = openTitled_(GENERAL_TITLE);
+  if (!rateOn_(rates_(general), entry.worker, entry.date)) fail_('У рабочего «' + entry.worker + '» нет ставки на эту дату');
+  const summary = requireSub_(openObject_(entry.objectId), entry.sub);
+  if (!general.getSheetByName(PLAN_TAB)) {
+    const sheet = general.insertSheet(PLAN_TAB), headers = Object.keys(PLAN_FIELDS);
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  }
+  const table = table_(general, PLAN_TAB, PLAN_FIELDS);
+  if (!entry.force) {
+    const same = openPlans_(table).filter(r => r.worker === entry.worker && r.date === entry.date);
+    const total = same.reduce((s, r) => s + number_(r.hours), 0) + hours;
+    if (same.length && (total > 8 || same.some(r => r.sub === entry.sub)))
+      return { duplicates: same.map(r => ({ where: PLAN_TAB, no: 'строка ' + r.row, date: r.date, supplier: r.worker, what: r.sub + ', ' + number_(r.hours) + ' ч', sum: 0 })) };
+  }
+  const row = appendRow_(table, { date: date, worker: entry.worker, object: summary.title, sub: entry.sub, hours: hours, what: entry.what || '', state: PLAN_OPEN, id: entry.id });
+  return rememberEntry_(entry.id, { ok: true, no: '', row: row });
+}
+function cancelPlan_(entry) {
+  closePlan_(openTitled_(GENERAL_TITLE), entry.planId, 'отменён');
+  return rememberEntry_(entry.id, { ok: true, no: '' });
 }
 function addPayout_(entry) {
   const sum = requireSum_(entry.sum), date = dateSerial_(entry.date), general = openTitled_(GENERAL_TITLE);
