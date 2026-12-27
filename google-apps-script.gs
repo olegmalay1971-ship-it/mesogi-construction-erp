@@ -335,7 +335,7 @@ const SUMMARY_FIELDS = {
 };
 const WORK_FIELDS = { '№': 'no', 'Подобъект': 'sub', 'Работа': 'name', 'Ед.': 'unit', 'Кол-во': 'qty', 'Цена, €': 'price', 'Сумма, €': 'sum', 'Статус': 'status', 'Готово, %': 'done', 'Выполнено на, €': 'doneSum' };
 // Строки этого раздела видит только владелец: в сумму заказчику и в «Работы» они не идут.
-const COST_SECTION = 'Наши расходы';
+const COST_SECTION = 'Наши расходы', FEE_NAME = 'Вознаграждение за организацию работ';
 const ESTIMATES_TAB = 'Сметы', ESTIMATE_LINES_TAB = 'Сметы, строки';
 const ESTIMATE_FIELDS = { 'ID': 'id', 'Подобъект': 'sub', 'Смета': 'title', 'Состояние': 'state', 'Цены в строках': 'basis', 'Наценка': 'markup', 'Заказчику, €': 'total', 'Условия для заказчика': 'terms', 'Примечание': 'note', 'Обновлено': 'updated' };
 const ESTIMATE_LINE_FIELDS = { 'ID сметы': 'id', 'Раздел': 'section', 'Работа': 'name', 'Ед.': 'unit', 'Кол-во': 'qty', 'Цена, €': 'price', 'Сумма, €': 'sum', 'Примечание': 'note' };
@@ -833,14 +833,23 @@ function approveEstimate_(entry) {
     // Строки без цены были заглушками: их заменяет смета.
     const blank = mine.filter(r => typeof r.sum !== 'number'), single = blank.length === 1 ? blank[0] : {}, first = nextNumber_(table.rows);
     const sum = letter_(table, 'sum'), done = letter_(table, 'done'), qty = letter_(table, 'qty'), price = letter_(table, 'price');
-    appendRows_(table, lines.map((l, i) => {
+    const works = lines.map((l, i) => {
       const ok = typeof l.sum === 'number';
       return {
-        no: first + i, sub: found.sub, name: names[i], unit: l.unit, qty: l.qty, price: ok ? l.price * (1 + number_(found.markup)) : '',
+        no: first + i, sub: found.sub, name: names[i], unit: l.unit, qty: l.qty, price: ok ? l.price : '',
         sum: ok ? r => '=' + qty + r + '*' + price + r : '', status: single.status || 'Не начато', done: typeof single.done === 'number' ? single.done : '',
         doneSum: r => '=IF(' + sum + r + '="",0,' + sum + r + '*' + done + r + ')', source: mark
       };
-    }));
+    });
+    // Вознаграждение идёт отдельной работой: считается от строк этой сметы над ним, готовность берёт от них же.
+    const share = number_(found.markup), state = letter_(table, 'status'), doneSum = letter_(table, 'doneSum');
+    const above = (column, r) => 'SUMIFS(' + column + (r - lines.length) + ':' + column + (r - 1) + ',' + state + (r - lines.length) + ':' + state + (r - 1) + ',"<>Отменено")';
+    if (share) works.push({
+      no: first + lines.length, sub: found.sub, name: FEE_NAME + ', ' + String(Math.round(share * 1000) / 10).replace('.', ',') + '%, согласовано с заказчиком', unit: 'компл.', qty: 1,
+      price: r => '=ROUND(' + above(sum, r) + '*' + share + ',2)', sum: r => '=' + qty + r + '*' + price + r, status: single.status || 'Не начато',
+      done: r => '=IFERROR(' + above(doneSum, r) + '/' + above(sum, r) + ',0)', doneSum: r => '=' + sum + r + '*' + done + r, source: mark
+    });
+    appendRows_(table, works);
     blank.forEach(r => setCells_(table, r.row, { status: 'Отменено' }));
   }
   const heads = table_(spreadsheet, ESTIMATES_TAB, ESTIMATE_FIELDS);

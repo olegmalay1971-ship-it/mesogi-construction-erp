@@ -320,7 +320,9 @@ window.ledgerPrices=()=>{if(page==='materials'||page==='works')draw()};
 
 /* ---------- сметы ---------- */
 // Черновики лежат на вкладке «Сметы» таблицы объекта. Утверждённая смета это работы с ценой, отдельной копии у неё нет.
-const est={tab:'open',objectId:'',id:'',sub:'',client:false,split:true,back:'estimates'};
+const est={tab:'open',objectId:'',id:'',sub:'',client:false,back:'estimates'};
+// Вознаграждение считается от итога и стоит под ним; цены строк заказчик видит без него. В утверждённой смете это отдельная работа.
+const FEE='Вознаграждение за организацию работ',feeText=share=>`${FEE}, ${pct(share)}, согласовано с заказчиком`,isFee=l=>String(l.name).startsWith(FEE);
 const BASIS_CLIENT='цена заказчику',BASIS_COST='себестоимость';
 const EST_CLASS={'черновик':'draft','отправлена':'sent','утверждена':'ok','закрыта':'closed','сметы нет':'none'};
 const estObjects=()=>objects().filter(o=>!o.problem&&(!est.objectId||o.id===est.objectId)&&(est.tab==='closed'||!isArchive(o)));
@@ -369,7 +371,7 @@ function closedEstimates(o){
  const list=o.subs.filter(s=>s.status==='закрыто'&&num(s.estimate));if(!list.length)return '';
  return `<h2 class="lg-title">${esc(o.title)}: ${list.length}<span>${cash(list.reduce((a,s)=>a+num(s.estimate),0))}</span></h2><section class="lg-card lg-ests">${list.map(s=>estRow('закрыта',s.name,`получено ${cash(s.received)}`,cash(s.estimate),`data-do="worksestimate" data-id="${esc(o.id)}" data-i="${o.subs.indexOf(s)}"`)).join('')}</section>`;
 }
-function showEstimate(objectId,id,sub){est.back=['object','sub'].includes(page)?page:page==='estimate'?est.back:'estimates';Object.assign(est,{page:objectId,id,sub,client:false,split:true});go('estimate');openObject(objectId)}
+function showEstimate(objectId,id,sub){est.back=['object','sub'].includes(page)?page:page==='estimate'?est.back:'estimates';Object.assign(est,{page:objectId,id,sub,client:false});go('estimate');openObject(objectId)}
 // Открытая смета в одном виде: черновик или утверждённые работы.
 function currentEstimate(){
  const o=byObject(est.page);if(!o)return null;
@@ -386,7 +388,7 @@ function estimateHtml(){
  const view=`<div class="lg-choice"><button class="${est.client?'':'active'}" data-do="estview" data-v="">Для меня</button><button class="${est.client?'active':''}" data-do="estview" data-v="1">Для заказчика</button></div>`;
  const top=estBack()+head(c.title,details[o.id],est.client?'<button class="primary" data-do="print">PDF / Печать</button>':e?'<button class="primary" data-do="estline">+ Строка</button>':'')+`<p class="meta">Объект: ${esc(o.title)}${c.title===c.sub?'':`. Работа: ${esc(c.sub)}`}</p>`+view;
  const warn=[pending?`Красным отмечено то, что требует согласования: ${pending}.${blank?` Из них без цены для заказчика: ${blank}, в сумму они не входят.`:''}`:'',cost&&!c.markup?'Это себестоимость, наценки нет. Заказчику пока не отправляйте: впишите наценку в «Настройки сметы».':''].filter(Boolean).map(x=>`<div class="lg-note lg-note-red">${x}</div>`).join('');
- if(est.client)return top+warn+(c.markup?`<div class="lg-choice"><button class="${est.split?'active':''}" data-do="estsplit" data-v="1">Наценка отдельной строкой</button><button class="${est.split?'':'active'}" data-do="estsplit" data-v="">Внутри цен</button></div>`:'')+
+ if(est.client)return top+warn+
   `<p class="meta lg-swipe">Таблица шире экрана, двигайте её пальцем вбок. В PDF она помещается целиком.</p><div class="lg-paper-wrap"><div class="lg-paper">${estimatePaper()}</div></div>`+(e&&e.state==='черновик'?'<button class="secondary lg-wide" data-do="eststate" data-state="отправлена">Отметить: отправлена заказчику</button>':'');
  const row=([l,i])=>{const sum=lineSum(l),red=e?isPending(l):sum===null,pend=red?' lg-pend':'',text=`<div>${esc(l.name)}<small>${filled(l.qty)?`${qtyText(l.qty)} ${esc(l.unit)}`:'количество не указано'}${filled(l.price)?` × ${money(l.price)}`:''}${plainNote(l)?` · ${esc(plainNote(l))}`:''}</small>${red?pendingTag:''}</div><div class="r">${sum===null?'<span class="lg-bad">нет цены</span>':cash(sum)}</div>`;
   return e?`<button class="lg-row lg-link${pend}" data-do="estline" data-i="${i}">${text}<i>›</i></button>`:c.state==='утверждена'?`<button class="lg-row lg-link${pend}" data-do="estwork" data-row="${l.row}">${text}<i>›</i></button>`:`<div class="lg-row${pend}">${text}</div>`};
@@ -405,12 +407,12 @@ function docPaper({title,facts,table,sums,fine,terms,signs}){
 }
 function estimatePaper(){
  const c=currentEstimate();if(!c)return '';
- const lines=clientLines(c.lines),k=est.split?1:1+c.markup,groups=bySection(lines),many=groups.length>1||!!groups[0]?.[0];
- const body=groups.map(([name,rows],g)=>`<tbody>${many?`<tr class="sec"><td>${g+1}</td><td colspan="4">${esc(name||'Прочее')}</td><td class="r">${rows.some(([l])=>lineSum(l)!==null)?money(linesSum(rows.map(r=>r[0]))*k):''}</td></tr>`:''}${rows.map(([l],n)=>{const sum=lineSum(l),red=c.e?isPending(l):sum===null;return `<tr${red?' class="pend"':''}><td>${many?`${g+1}.${n+1}`:n+1}</td><td>${esc(l.name)}${red?` <small>${PENDING.toLowerCase()}</small>`:''}</td><td class="r">${filled(l.qty)?qtyText(l.qty):''}</td><td>${esc(l.unit)}</td><td class="r">${filled(l.price)?money(l.price*k):''}</td><td class="r">${sum===null?'':money(sum*k)}</td></tr>`}).join('')}</tbody>`).join('');
- const plain=round2(linesSum(lines)),blank=lines.some(l=>lineSum(l)===null),got=c.s?num(c.s.received):0,rows=est.split&&c.markup?[['Материалы и работа',plain],[`Наценка ${pct(c.markup)}`,round2(c.total-plain)]]:[];
+ const all=clientLines(c.lines),fees=c.e?[]:all.filter(isFee),lines=all.filter(l=>!fees.includes(l)),groups=bySection(lines),many=groups.length>1||!!groups[0]?.[0];
+ const body=groups.map(([name,rows],g)=>`<tbody>${many?`<tr class="sec"><td>${g+1}</td><td colspan="4">${esc(name||'Прочее')}</td><td class="r">${rows.some(([l])=>lineSum(l)!==null)?money(linesSum(rows.map(r=>r[0]))):''}</td></tr>`:''}${rows.map(([l],n)=>{const sum=lineSum(l),red=c.e?isPending(l):sum===null;return `<tr${red?' class="pend"':''}><td>${many?`${g+1}.${n+1}`:n+1}</td><td>${esc(l.name)}${red?` <small>${PENDING.toLowerCase()}</small>`:''}</td><td class="r">${filled(l.qty)?qtyText(l.qty):''}</td><td>${esc(l.unit)}</td><td class="r">${filled(l.price)?money(l.price):''}</td><td class="r">${sum===null?'':money(sum)}</td></tr>`}).join('')}</tbody>`).join('');
+ const plain=round2(linesSum(lines)),blank=lines.some(l=>lineSum(l)===null),got=c.s?num(c.s.received):0,fee=c.markup?[[feeText(c.markup),round2(c.total-plain)]]:fees.map(l=>[esc(l.name),lineSum(l)||0]),rows=fee.length?[['Итого',plain],...fee]:[];
  return docPaper({title:c.e?'Предварительная смета':'Смета',facts:[['Объект',c.o.title],['Работа',c.title]],
   table:`<table><thead><tr><th>№</th><th>Наименование</th><th class="r">Кол-во</th><th>Ед.</th><th class="r">Цена</th><th class="r">Сумма</th></tr></thead>${body}</table>`,
-  sums:sumBlock(rows,['Итого',c.total])+(got?`<div class="sum"><div><span>Получено</span><b>${money(got)}</b></div><div><span>${c.total-got<0?'Переплата':'Остаток к оплате'}</span><b>${money(Math.abs(round2(c.total-got)))}</b></div></div>`:''),
+  sums:sumBlock(rows,[fee.length?'Всего с вознаграждением':'Итого',c.total])+(got?`<div class="sum"><div><span>Получено</span><b>${money(got)}</b></div><div><span>${c.total-got<0?'Переплата':'Остаток к оплате'}</span><b>${money(Math.abs(round2(c.total-got)))}</b></div></div>`:''),
   fine:`${c.basis===BASIS_COST||lines.some(l=>/материал/i.test(l.section))?'Материалы с НДС, работа без НДС.':'Цены без НДС.'}${lines.some(l=>c.e?isPending(l):lineSum(l)===null)?' Строки, отмеченные красным, требуют согласования.':''}${blank?' Строки без цены в итог не вошли.':''}`,terms:c.e?.terms,signs:c.state!=='закрыта'});
 }
 /* Правка сметы. Каждое изменение сразу уходит в очередь; неотправленную прежнюю версию заменяем новой. */
@@ -477,7 +479,7 @@ const estimateActions={
  newestimate:d=>newEstimateForm(d.id,d.i),newobject:newObjectForm,objestimates:d=>{est.objectId=d.id;est.tab=isArchive(byObject(d.id))?'closed':'open';go('estimates')},
  subestimate:d=>{const o=byObject(d.id),s=o.subs[+d.i],drafts=draftsOf(o,s.name);if(num(s.estimate))showEstimate(o.id,'',s.name);else if(drafts.length===1)showEstimate(o.id,drafts[0].id,'');else if(drafts.length)estimateActions.objestimates({id:o.id});else newEstimateForm(o.id,d.i)},
  estback:()=>{if(est.back==='object')go('object',est.page);else if(est.back==='sub'){page='sub';draw();scrollTo(0,0)}else go('estimates')},
- estview:d=>{est.client=!!d.v;draw()},estsplit:d=>{est.split=!!d.v;draw()},
+ estview:d=>{est.client=!!d.v;draw()},
  estline:d=>lineForm(d.i===undefined?undefined:+d.i),
  estwork:d=>{objectId=est.page;openEntry('work',{objectId,work:details[objectId].works.find(w=>w.row===+d.row)})},
  eststate:d=>changeEst(e=>{e.state=d.state}),
@@ -499,7 +501,7 @@ const HELP=[
  ['Объект',['«Объекты», выберите объект. Нажмите на работу, увидите её состав и расходы.','<b>Цена заказчику.</b> Нажмите на строку внутри работы, впишите количество и цену. Пока цены нет, в смете стоит «черновик» или «нет сметы», и прибыль не считается.','<b>Готовность.</b> «Журнал работ», «Что сделано»: нажмите на работу, впишите «Готово, %». Без него промежуточный отчёт считает работу за 0%.']],
  ['Журнал работ',['Заполняется сам. <b>По дням:</b> кто, где и что делал, из записей «Рабочий день».','<b>Что сделано:</b> готовность каждой работы в процентах. Нажмите на работу, чтобы отметить.']],
  ['Цены',['<b>Цены материалов</b> и <b>Расценки работ</b> в меню слева. Нажмите на строку, впишите новую цену, «Сохранить». Она сразу уйдёт в Google Таблицу.','Готовые сметы от этого не меняются, новая цена пойдёт в следующие.']],
- ['Сметы',['<b>Открытые</b> и <b>Закрытые</b> стоят на разных вкладках. Цвет полоски: жёлтый черновик, синий отправлена, зелёный утверждена, серый закрыта, красный сметы ещё нет.','<b>Требует согласования:</b> красным выделены строки без цены и цены, которые вы ещё не согласовали. Когда согласуете, нажмите на строку, впишите цену и в поле «Цена» выберите «Согласована».','<b>Новая смета:</b> кнопка в «Сметах» или в самом объекте. Выберите работу и добавляйте строки. Работа подсказывается из «Расценок», цена подставляется сама.','<b>Отправить заказчику:</b> откройте смету, «Для заказчика», затем «PDF / Печать». Ваших расходов и заметок там нет.','<b>Свои расходы в смете:</b> «+ Строка», в поле «Кто видит строку» выберите «Только я». Вверху сметы увидите, сколько вам останется.','<b>Утвердить</b> нажимайте, когда заказчик согласился. До этого смета в деньги объекта не входит, после этого появится в «Должны заказчики» и в прибыли.','<b>Новый объект:</b> «Объекты», кнопка «+ Новый объект».']],
+ ['Сметы',['<b>Открытые</b> и <b>Закрытые</b> стоят на разных вкладках. Цвет полоски: жёлтый черновик, синий отправлена, зелёный утверждена, серый закрыта, красный сметы ещё нет.','<b>Требует согласования:</b> красным выделены строки без цены и цены, которые вы ещё не согласовали. Когда согласуете, нажмите на строку, впишите цену и в поле «Цена» выберите «Согласована».','<b>Новая смета:</b> кнопка в «Сметах» или в самом объекте. Выберите работу и добавляйте строки. Работа подсказывается из «Расценок», цена подставляется сама.','<b>Отправить заказчику:</b> откройте смету, «Для заказчика», затем «PDF / Печать». Ваших расходов и заметок там нет. Вознаграждение, например 30%, стоит отдельной строкой под итогом.','<b>Свои расходы в смете:</b> «+ Строка», в поле «Кто видит строку» выберите «Только я». Вверху сметы увидите, сколько вам останется.','<b>Утвердить</b> нажимайте, когда заказчик согласился. До этого смета в деньги объекта не входит, после этого появится в «Должны заказчики» и в прибыли.','<b>Новый объект:</b> «Объекты», кнопка «+ Новый объект».']],
  ['Отчёты',['<b>Для меня:</b> расходы, прибыль и маржинальность. Заказчику не отправлять.','<b>Для заказчика:</b> работы, цены, готовность и оплаты, без ваших расходов.','<b>Промежуточный:</b> сколько сделано на сегодня. <b>Конечный:</b> все работы как готовые, для расчёта в конце.','В «Что включить» отметьте нужные работы. «PDF / Печать» сохранит отчёт, чтобы отправить.']],
  ['Если что-то не так',['<b>Нет интернета.</b> Вносите как обычно. Запись подождёт в телефоне и уйдёт сама, сверху будет «Ещё не в таблице».','<b>«Похоже, уже внесено».</b> ERP нашла такой же чек. Если это он, нажмите «Это повтор, удалить».','<b>Ошиблись в записи.</b> Удалить внесённое из ERP нельзя, исправьте строку в Google Таблице объекта.','<b>Цифры старые.</b> Нажмите «Обновить» справа вверху.']]
 ];
