@@ -404,7 +404,7 @@ function estimatePaper(){
  return docPaper({title:c.e?'Предварительная смета':'Смета',facts:[['Объект',c.o.title],['Работа',c.title]],
   table:`<table><thead><tr><th>№</th><th>Наименование</th><th class="r">Кол-во</th><th>Ед.</th><th class="r">Цена</th><th class="r">Сумма</th></tr></thead>${body}</table>`,
   sums:sumBlock(rows,['Итого',c.total])+(got?`<div class="sum"><div><span>Получено</span><b>${money(got)}</b></div><div><span>${c.total-got<0?'Переплата':'Остаток к оплате'}</span><b>${money(Math.abs(round2(c.total-got)))}</b></div></div>`:''),
-  fine:`${c.basis===BASIS_COST?'Материалы с НДС, работа без НДС.':'Цены без НДС.'}${blank?' Работы, у которых цена согласовывается, в итог не вошли.':''}`,terms:c.e?.terms,signs:c.state!=='закрыта'});
+  fine:`${c.basis===BASIS_COST||c.lines.some(l=>/материал/i.test(l.section))?'Материалы с НДС, работа без НДС.':'Цены без НДС.'}${blank?' Работы, у которых цена согласовывается, в итог не вошли.':''}`,terms:c.e?.terms,signs:c.state!=='закрыта'});
 }
 /* Правка сметы. Каждое изменение сразу уходит в очередь; неотправленную прежнюю версию заменяем новой. */
 async function saveEst(o,e,label){
