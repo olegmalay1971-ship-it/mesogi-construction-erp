@@ -185,13 +185,14 @@ function subHtml(){
  const s=o.subs[i],full=details[objectId],mine=rows=>recent(rows.filter(x=>x.sub===s.name)),sum=rows=>round2(rows.reduce((a,x)=>a+num(x.sum),0));
  const back=`<button class="lg-back" data-do="${subBack==='journal'?'openjournal':subBack}" data-key="${esc(drill.key)}" data-id="${esc(subBack==='drill'?drill.objectId:o.id)}">← ${esc(subBack==='drill'?DRILLS[drill.key][0]:subBack==='journal'?'Журнал работ':subBack==='reports'?'Отчёты':o.title)}</button>`;
  const part=(title,rows,make)=>rows.length?`<h2 class="lg-title">${title}<span>${cash(sum(rows))}</span></h2>${rowsHtml(rows,make)}`:'';
- let lists=`<p class="meta">${loading?'Загружаю чеки и дни…':'Чеки и дни появятся, когда будет связь.'}</p>`;
+ let paper='',lists=`<p class="meta">${loading?'Загружаю чеки и дни…':'Чеки и дни появятся, когда будет связь.'}</p>`;
  if(full){
   const buys=mine(full.expenses),days=mine(full.days),income=mine(full.income),rest=round2(num(s.cost)-sum(buys)-sum(days));
+  if(buys.length||days.length||Math.abs(rest)>.01)paper=costPaper(o,s,buys,days,rest);
   lists=part('Чеки и подрядчики',buys,x=>expenseRow(x,o.id))+part('Дни рабочих',days,dayRow)+
    (Math.abs(rest)>.01?`<section class="lg-card">${drillRow('Остальной расход','посчитан в таблице, без отдельной строки',rest)}</section>`:'')+part('Получено от заказчика',income,incomeRow);
  }
- return back+head(s.name,full||overview)+`<p class="meta">Объект: ${esc(o.title)}</p>`+subCard(s,i,full,true)+lists;
+ return back+head(s.name,full||overview,paper?pdfHtml(o.id,paper,`Расходы, ${s.name}`):'')+(paper?`<div id="pdfNote">${pdfNote(o.id)}</div>`:'')+`<p class="meta">Объект: ${esc(o.title)}</p>`+subCard(s,i,full,true)+lists;
 }
 function subsHtml(o,full){
  // Сначала то, что в работе. Закрытые открываются кнопкой внизу.
@@ -564,7 +565,7 @@ const HELP=[
  ['Журнал работ',['Заполняется сам. <b>По дням:</b> кто, где и что делал, из записей «Рабочий день».','<b>Что сделано:</b> готовность каждой работы в процентах. Нажмите на работу, чтобы отметить.']],
  ['Цены',['<b>Цены материалов</b> и <b>Расценки работ</b> в меню слева. Нажмите на строку, впишите новую цену, «Сохранить». Она сразу уйдёт в Google Таблицу.','Готовые сметы от этого не меняются, новая цена пойдёт в следующие.']],
  ['Сметы',['<b>Открытые</b> и <b>Закрытые</b> стоят на разных вкладках. Цвет полоски: жёлтый черновик, синий отправлена, зелёный утверждена, серый закрыта, красный сметы ещё нет.','<b>Требует согласования:</b> красным выделены строки без цены и цены, которые вы ещё не согласовали. Когда согласуете, нажмите на строку, впишите цену и в поле «Цена» выберите «Согласована».','<b>Новая смета:</b> кнопка в «Сметах» или в самом объекте. Выберите работу и добавляйте строки. Работа подсказывается из «Расценок», цена подставляется сама.','<b>Отправить заказчику:</b> откройте смету, «Для заказчика», затем «Открыть PDF», «Отправить» (почта, Telegram, WhatsApp) или «Скачать PDF». Печатать можно из открытого PDF. Состояние сметы от этого не меняется, пометку «отправлена» ставите сами. Ваших расходов и заметок там нет. Накладные и плановые расходы, например 30%, стоят отдельной строкой под итогом.','<b>То, что ещё предстоит:</b> в строке, в поле «Кто видит строку», выберите «под итогом». Заказчик увидит её в блоке «Далее требуется», в сумму она не войдёт.','<b>Перечень работ:</b> напишите в названии двоеточие, например «Работа: резка, установка, покраска». В смете перечень встанет под названием.','<b>Свои расходы в смете:</b> «+ Строка», в поле «Кто видит строку» выберите «Только я». Вверху сметы увидите, сколько вам останется.','<b>Утвердить</b> нажимайте, когда заказчик согласился. До этого смета в деньги объекта не входит, после этого появится в «Должны заказчики» и в прибыли.','<b>Новый объект:</b> «Объекты», кнопка «+ Новый объект».']],
- ['Отчёты',['<b>Для меня:</b> расходы, прибыль и маржинальность. Заказчику не отправлять.','<b>Для заказчика:</b> работы, цены, готовность и оплаты, без ваших расходов.','<b>Промежуточный:</b> сколько сделано на сегодня. <b>Конечный:</b> все работы как готовые, для расчёта в конце.','В «Что включить» отметьте нужные работы. «Открыть PDF», «Отправить» и «Скачать PDF» делают из отчёта готовый файл.','Нажмите на цифру в столбце «Расход», откроются чеки и дни этой работы. То же в «Объектах».']],
+ ['Отчёты',['<b>Для меня:</b> расходы, прибыль и маржинальность. Заказчику не отправлять.','<b>Для заказчика:</b> работы, цены, готовность и оплаты, без ваших расходов.','<b>Промежуточный:</b> сколько сделано на сегодня. <b>Конечный:</b> все работы как готовые, для расчёта в конце.','В «Что включить» отметьте нужные работы. «Открыть PDF», «Отправить» и «Скачать PDF» делают из отчёта готовый файл.','Нажмите на цифру в столбце «Расход», откроются чеки и дни этой работы. То же в «Объектах». Там же «Открыть PDF» и «Скачать PDF», чтобы напечатать расходы.']],
  ['Если что-то не так',['<b>Нет интернета.</b> Вносите как обычно. Запись подождёт в телефоне и уйдёт сама, сверху будет «Ещё не в таблице».','<b>«Похоже, уже внесено».</b> ERP нашла такой же чек. Если это он, нажмите «Это повтор, удалить».','<b>Ошиблись в записи.</b> Удалить внесённое из ERP нельзя, исправьте строку в Google Таблице объекта.','<b>Цифры старые.</b> Нажмите «Обновить» справа вверху.']]
 ];
 const helpHtml=()=>`<div class="lg-head"><h1>Как пользоваться</h1></div>${HELP.map(([t,rows])=>`<section class="lg-card lg-help"><h2>${t}</h2><ul>${rows.map(x=>`<li>${x}</li>`).join('')}</ul></section>`).join('')}`;
@@ -598,6 +599,16 @@ function clientReport(o){
   sums+(advance?sumBlock([],['Получено авансом, цена согласовывается',advance]):'')+'<p class="lg-fine">Цены без НДС.</p>'};
 }
 // Расход в отчёте тоже открывает чеки и дни работы. В PDF остаётся просто цифра.
+// Лист расходов по одной работе: чеки, затем дни рабочих, по порядку дат. Только для себя.
+function costPaper(o,s,buys,days,rest){
+ const sum=rows=>round2(rows.reduce((a,x)=>a+num(x.sum),0)),order=rows=>[...rows].sort((a,b)=>String(a.date||'9').localeCompare(String(b.date||'9'))||a.row-b.row);
+ const table=(title,rows,make)=>rows.length?`<table class="compact"><thead><tr><th>${title}</th><th class="r">№</th><th class="r">Дата</th><th class="r">Сумма</th></tr></thead><tbody>${order(rows).map(x=>{const [name,note]=make(x);return `<tr><td>${esc(name)}<small>${esc(note)}</small></td><td class="r">${esc(x.no)}</td><td class="r">${esc(dateText(x.date))}</td><td class="r">${cash(x.sum)}</td></tr>`}).join('')}<tr class="sec"><td colspan="3">Итого</td><td class="r">${money(sum(rows))}</td></tr></tbody></table>`:'';
+ return paperHead(o,'Расходы по работе')+`<p>Работа: <b>${esc(s.name)}</b></p>`+
+  table('Чеки и подрядчики',buys,x=>[[x.supplier||x.type,x.what].filter(Boolean).join(', '),(x.supplier?x.type:'')+(x.paid==='нет'?`${x.supplier?', ':''}не оплачено`:'')])+
+  table('Дни рабочих',days,x=>[x.worker,[`${qtyText(x.days)} дн.`,x.what].filter(Boolean).join(', ')])+
+  sumBlock(Math.abs(rest)>.01?[['Остальной расход, без отдельной строки',rest]]:[],['Весь расход',num(s.cost)])+
+  '<p class="lg-fine">Внутренний документ, заказчику не отправлять.</p>';
+}
 function costLink(o,s){const i=byObject(o.id)?.subs.findIndex(x=>x.name===s.name)??-1;return i<0||!num(s.cost)?cash(s.cost):`<button class="lg-cost" data-do="opensub" data-id="${esc(o.id)}" data-i="${i}">${cash(s.cost)}</button>`}
 function ownerReport(o){
  const subs=chosenSubs(o),sum=k=>round2(subs.reduce((a,s)=>a+num(s[k]),0)),withPrice=subs.filter(s=>num(s.estimate)),revenue=round2(withPrice.reduce((a,s)=>a+num(s.estimate),0)),profit=round2(withPrice.reduce((a,s)=>a+num(s.profit),0));

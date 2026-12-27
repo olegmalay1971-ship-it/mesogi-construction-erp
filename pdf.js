@@ -35,7 +35,22 @@ function reportCell(td,style){
  const parts=[...td.childNodes].map(n=>n.nodeName==='SMALL'?{text:text(n),fontSize:style.small,color:GREY}:{text:text(n)}).filter(x=>x.text);
  return{...style,stack:parts.length?parts:[''],alignment:td.classList.contains('r')?'right':'left',noWrap:td.classList.contains('r')};
 }
+// Плотная таблица расходов: пометка в той же строке, номера и даты мельче.
+function compactTable(el){
+ const body=[...el.querySelectorAll('tr')].map(tr=>{
+  const sec=tr.classList.contains('sec'),bold=sec||tr.parentNode.nodeName==='THEAD',row=[];
+  for(const td of tr.cells){
+   const note=text(td.querySelector('small')),name=text({textContent:[...td.childNodes].filter(n=>n.nodeName!=='SMALL').map(n=>n.textContent).join('')}),right=td.classList.contains('r');
+   row.push({text:note?[name+'  ',{text:note,fontSize:6.5,color:GREY}]:name,colSpan:td.colSpan,fontSize:!bold&&[1,2].includes(td.cellIndex)?6.5:8,bold,alignment:right?'right':'left',noWrap:right,...(sec?{fillColor:BAND}:{})});
+   for(let i=1;i<td.colSpan;i++)row.push({});
+  }
+  return row;
+ });
+ return{table:{headerRows:1,dontBreakRows:true,widths:['*','auto','auto','auto'],body},margin:[0,8,0,0],
+  layout:{hLineWidth:i=>i===0?0:.5,hLineColor:i=>i===1?INK:LINE,vLineWidth:()=>0,paddingLeft:()=>4,paddingRight:()=>4,paddingTop:()=>1.5,paddingBottom:()=>1.5}};
+}
 function reportTable(el){
+ if(el.classList.contains('compact'))return compactTable(el);
  const tight=el.classList.contains('tight'),pad=tight?3:5,body=[];
  for(const tr of el.querySelectorAll('tr')){
   const headRow=tr.parentNode.nodeName==='THEAD',row=[];
