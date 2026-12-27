@@ -119,7 +119,7 @@ function notice(){
  if(!connected())return '<div class="lg-note">Google Таблицы не подключены. <button data-do="settings">Открыть настройки</button></div>';
  if(problem==='old-script')return '<div class="lg-note">Для учёта нужно обновить скрипт Google. Сметы и журнал работают как раньше.</div>';
  if(!navigator.onLine)return '';
- if(problem)return '<div class="lg-note">Google не ответил, показаны прежние данные. <button data-do="refresh">Повторить</button></div>';
+ if(problem)return '<div class="lg-note">Google не ответил, новых данных нет. Если повторяется, проверьте код доступа. <button data-do="refresh">Повторить</button> <button data-do="settings">Настройки</button></div>';
  return '';
 }
 function outboxHtml(){
