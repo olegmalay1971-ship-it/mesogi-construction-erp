@@ -120,10 +120,10 @@ select.lg-search{background:#fff}
 .doc-head h1,#printDoc .doc .doc-head h1,.lg-paper .doc .doc-head h1{margin:0}.doc-head{margin-bottom:14px}.doc td small.doc-parts{display:block!important;margin-top:2px;color:#5b6575;font-weight:400}.doc-later{margin-top:22px;break-inside:avoid}.doc-later h2{font-size:16px;margin:0 0 6px}.doc-later td:first-child{width:auto;color:inherit}
 .doc tr.room td{font-weight:650;border-top:1px solid #cfd6df}.doc tr.sec,.doc tr.room{break-after:avoid}
 #pdfButtons{display:contents}#pdfButtons a{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;box-sizing:border-box}
-.lg-head .actions:has(#pdfButtons){margin-left:auto;justify-content:flex-end}
+.lg-head .actions:has(#pdfButtons),.lg-head .actions:has(>.lg-icon:only-child){margin-left:auto;justify-content:flex-end}
+.lg-head .actions .lg-icon{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:52px;height:46px;padding:0}.lg-icon svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.lg-icon text{fill:currentColor;stroke:none;font-size:8.6px;font-weight:800}
 @media(max-width:760px){.lg-head .actions:has(#pdfButtons)>button,#pdfButtons>*{font-size:13px;padding:9px 10px;min-height:40px}}
 .nav a.active,.nav a.active:hover{background:var(--accent);color:#10242e;font-weight:650}
-.lg-green{background:var(--green)}
 .lg-cost{border:0;background:none;padding:0;font:inherit;color:var(--blue);text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
 .lg-card dd .lg-cost{padding:8px 0;margin:-8px 0}
 @media print{.lg-cost{color:inherit;text-decoration:none}}
