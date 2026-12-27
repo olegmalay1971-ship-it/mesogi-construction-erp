@@ -405,24 +405,28 @@ const estBack=()=>`<button class="lg-back" data-do="estback">← ${est.back==='o
 /* Файл PDF готовим заранее, как только открыт вид для заказчика: Safari открывает и отправляет файл только сразу по нажатию. */
 let pdf={html:'',title:'',file:null,url:'',error:''};
 function pdfHtml(){
- if(busyObjects.has(est.page))return '<div class="lg-buttons lg-pdf"><button class="primary" disabled>Загружаю свежие цифры…</button></div>';
- const stale=freshObjects.has(est.page)?'':`<div class="lg-note lg-note-red">Свежие цифры не загрузились, показана сохранённая копия. Перед отправкой заказчику нажмите «Обновить».</div>`;
+ if(busyObjects.has(est.page))return '<button class="primary" disabled>Загружаю свежие цифры…</button>';
  const title=`Смета, ${currentEstimate().title}, ${new Date().toLocaleDateString('ru-RU')}`,html=estimatePaper();
  if(pdf.html!==html||pdf.title!==title){pdf={html,title,file:null,url:'',error:''};preparePdf(pdf)}
- return `${stale}<div class="lg-buttons lg-pdf" id="pdfButtons">${pdfButtons()}</div>`;
+ return `<span id="pdfButtons">${pdfButtons()}</span>`;
 }
+function pdfNote(){
+ const text=busyObjects.has(est.page)?'':pdf.error||(freshObjects.has(est.page)?'':'Свежие цифры не загрузились, показана сохранённая копия. Перед отправкой заказчику нажмите «Обновить».');
+ return text?`<div class="lg-note lg-note-red">${esc(text)}</div>`:'';
+}
+function showPdf(){const box=$('#pdfButtons');if(box){box.innerHTML=pdfButtons();$('#pdfNote').innerHTML=pdfNote()}}
 function pdfButtons(){
- if(pdf.error)return `<div class="lg-note lg-note-red">${esc(pdf.error)}</div><button class="secondary" data-do="pdfretry">Подготовить PDF ещё раз</button>`;
+ if(pdf.error)return '<button class="secondary" data-do="pdfretry">Подготовить PDF ещё раз</button>';
  if(!pdf.file)return '<button class="primary" disabled>Готовлю PDF…</button>';
  return `<a class="primary" href="${pdf.url}" target="_blank">Открыть PDF</a>${navigator.canShare?.({files:[pdf.file]})?'<button class="secondary" data-do="pdfshare">Отправить</button>':''}<a class="secondary" href="${pdf.url}" download="${esc(pdf.file.name)}">Скачать</a>`;
 }
 async function preparePdf(job){
  try{job.file=await makePdf(job.html,job.title);job.url=URL.createObjectURL(job.file)}
  catch(e){console.error(e);job.error='Файл PDF не получился. Проверьте интернет и попробуйте ещё раз.'}
- const box=$('#pdfButtons');if(job===pdf&&box)box.innerHTML=pdfButtons();
+ if(job===pdf)showPdf();
 }
 const pdfActions={
- pdfretry:()=>{pdf={...pdf,error:''};$('#pdfButtons').innerHTML=pdfButtons();preparePdf(pdf)},
+ pdfretry:()=>{pdf={...pdf,error:''};showPdf();preparePdf(pdf)},
  pdfshare:()=>navigator.share({files:[pdf.file],title:pdf.title}).catch(e=>{if(e.name!=='AbortError'){console.error(e);toast('Не получилось отправить. Нажмите «Скачать» и приложите файл сами')}}),
 };
 function estimateHtml(){
@@ -430,9 +434,9 @@ function estimateHtml(){
  if(!c)return estBack()+head('Смета')+(details[est.page]?'<div class="empty"><b>Черновика больше нет</b><span>Смета утверждена или удалена. Посмотрите в списке смет.</span></div>':emptyText());
  const {o,e,lines,total}=c,priceLines=clientLines(lines),own=ownLines(lines),blank=priceLines.filter(l=>lineSum(l)===null).length,pending=e?(est.client?priceLines:lines).filter(isPending).length:blank,cost=c.basis===BASIS_COST;
  const view=`<div class="lg-choice"><button class="${est.client?'':'active'}" data-do="estview" data-v="">Для меня</button><button class="${est.client?'active':''}" data-do="estview" data-v="1">Для заказчика</button></div>`;
- const top=estBack()+head(c.title,details[o.id],!est.client&&e?'<button class="primary" data-do="estline">+ Строка</button>':'')+`<p class="meta">Объект: ${esc(o.title)}${c.title===c.sub?'':`. Работа: ${esc(c.sub)}`}</p>`+view;
+ const top=estBack()+head(c.title,details[o.id],est.client?pdfHtml():e?'<button class="primary" data-do="estline">+ Строка</button>':'')+`<p class="meta">Объект: ${esc(o.title)}${c.title===c.sub?'':`. Работа: ${esc(c.sub)}`}</p>`+view;
  const warn=[pending?`Красным отмечено то, что требует согласования: ${pending}.${blank?` Из них без цены для заказчика: ${blank}, в сумму они не входят.`:''}`:'',cost&&!c.markup?'Это себестоимость, наценки нет. Заказчику пока не отправляйте: впишите наценку в «Настройки сметы».':''].filter(Boolean).map(x=>`<div class="lg-note lg-note-red">${x}</div>`).join('');
- if(est.client)return top+warn+pdfHtml()+
+ if(est.client)return top+warn+`<div id="pdfNote">${pdfNote()}</div>`+
   `<p class="meta lg-swipe">Таблица шире экрана, двигайте её пальцем вбок. В PDF она помещается целиком.</p><div class="lg-paper-wrap"><div class="lg-paper">${estimatePaper()}</div></div>`+(e&&e.state==='черновик'?'<button class="secondary lg-wide" data-do="eststate" data-state="отправлена">Я отправил смету, отметить</button><p class="meta">Только ставит пометку «отправлена». Сама ERP заказчику ничего не посылает.</p>':'');
  const row=([l,i])=>{const sum=lineSum(l),red=e?isPending(l):sum===null&&!isLater(l),pend=red?' lg-pend':'',text=`<div>${esc(l.name)}<small>${filled(l.qty)?`${qtyText(l.qty)} ${esc(l.unit)}`:'количество не указано'}${filled(l.price)?` × ${money(l.price)}`:''}${plainNote(l)?` · ${esc(plainNote(l))}`:''}</small>${red?pendingTag:''}</div><div class="r">${sum===null?isLater(l)?'уточняется':'<span class="lg-bad">нет цены</span>':cash(sum)}</div>`;
   return e?`<button class="lg-row lg-link${pend}" data-do="estline" data-i="${i}">${text}<i>›</i></button>`:c.state==='утверждена'?`<button class="lg-row lg-link${pend}" data-do="estwork" data-row="${l.row}">${text}<i>›</i></button>`:`<div class="lg-row${pend}">${text}</div>`};
