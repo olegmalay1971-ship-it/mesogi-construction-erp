@@ -323,7 +323,8 @@ const ADVANCE_SUB = 'Аванс от КБ';
 const LEDGER_ACTIONS = {
   ledgers: readLedgers_, ledger: readLedger_, people: readPeople_,
   addExpense: addExpense_, addDay: addDay_, addPayout: addPayout_, addIncome: addIncome_,
-  addWork: addWork_, updateWork: updateWork_, setPaid: setPaid_
+  addWork: addWork_, updateWork: updateWork_, setPaid: setPaid_,
+  saveEstimate: saveEstimate_, approveEstimate: approveEstimate_, addObject: addObject_
 };
 const LEDGER_READS = ['ledgers', 'ledger', 'people'];
 const SUMMARY_FIELDS = {
@@ -333,6 +334,9 @@ const SUMMARY_FIELDS = {
   'С КБ рассчитались': 'kbSettled', 'Вложено ваших, €': 'invested', 'По смете: что есть и чего не хватает': 'note'
 };
 const WORK_FIELDS = { '№': 'no', 'Подобъект': 'sub', 'Работа': 'name', 'Ед.': 'unit', 'Кол-во': 'qty', 'Цена, €': 'price', 'Сумма, €': 'sum', 'Статус': 'status', 'Готово, %': 'done', 'Выполнено на, €': 'doneSum' };
+const ESTIMATES_TAB = 'Сметы', ESTIMATE_LINES_TAB = 'Сметы, строки';
+const ESTIMATE_FIELDS = { 'ID': 'id', 'Подобъект': 'sub', 'Смета': 'title', 'Состояние': 'state', 'Цены в строках': 'basis', 'Наценка': 'markup', 'Заказчику, €': 'total', 'Условия для заказчика': 'terms', 'Примечание': 'note', 'Обновлено': 'updated' };
+const ESTIMATE_LINE_FIELDS = { 'ID сметы': 'id', 'Раздел': 'section', 'Работа': 'name', 'Ед.': 'unit', 'Кол-во': 'qty', 'Цена, €': 'price', 'Сумма, €': 'sum', 'Примечание': 'note' };
 const EXPENSE_FIELDS = { '№ чека': 'no', 'Дата': 'date', 'Подобъект': 'sub', 'Тип': 'type', 'Поставщик': 'supplier', 'За что': 'what', 'Сумма с НДС, €': 'sum', 'Кто платил': 'payer', 'Оплачено': 'paid', 'Откуда': 'source' };
 const DAY_FIELDS = { '№': 'no', 'Дата': 'date', 'Рабочий': 'worker', 'Подобъект': 'sub', 'Что делал': 'what', 'Дней': 'days', 'Ставка, €': 'rate', 'Сумма, €': 'sum' };
 const INCOME_FIELDS = { '№': 'no', 'Дата': 'date', 'Подобъект': 'sub', 'От кого': 'from', 'За что': 'what', 'Сумма, €': 'sum', 'Откуда': 'source' };
@@ -441,6 +445,23 @@ function appendRow_(table, entry) {
   table.lastRow = row;
   return row;
 }
+// Много строк одной записью: по ячейке Google пишет слишком долго.
+function appendRows_(table, entries) {
+  if (!entries.length) return;
+  const sheet = table.sheet, first = table.lastRow + 1, width = Math.max.apply(null, Object.keys(table.columns).map(k => table.columns[k])) + 1;
+  const missing = first + entries.length - 1 - sheet.getMaxRows();
+  if (missing > 0) sheet.insertRowsAfter(sheet.getMaxRows(), missing + 50);
+  if (table.lastRow > table.headRow) sheet.getRange(table.lastRow, 1, 1, width).copyTo(sheet.getRange(first, 1, entries.length, width), { formatOnly: true });
+  sheet.getRange(first, 1, entries.length, width).setValues(entries.map((entry, i) => {
+    const cells = Array(width).fill('');
+    Object.keys(entry).forEach(key => {
+      if (table.columns[key] === undefined || entry[key] === undefined) return;
+      cells[table.columns[key]] = typeof entry[key] === 'function' ? entry[key](first + i) : plain_(entry[key]);
+    });
+    return cells;
+  }));
+  table.lastRow += entries.length;
+}
 function letter_(table, key) { return String.fromCharCode(65 + table.columns[key]); }
 function setCells_(table, row, entry) {
   Object.keys(entry).forEach(key => {
@@ -503,6 +524,7 @@ function readLedger_(request) {
     ok: true, id: String(request.objectId), updatedAt: new Date().toISOString(),
     works: rows('Работы', WORK_FIELDS), expenses: rows('Расходы', EXPENSE_FIELDS), days: rows('Рабочие', DAY_FIELDS),
     income: rows('Поступления', INCOME_FIELDS), clientBuys: rows('За заказчика', CLIENT_BUY_FIELDS, true),
+    estimates: readEstimates_(spreadsheet),
     hasClientBuys: !!spreadsheet.getSheetByName('За заказчика')
   }, readSummary_(spreadsheet));
 }
@@ -711,6 +733,163 @@ function setPaid_(entry) {
   if (found.length !== 1) fail_('Чек ' + entry.no + ' изменился в таблице. Обновите объект и повторите');
   setCells_(table, found[0].row, { paid: 'да' });
   return rememberEntry_(entry.id, { ok: true, no: String(entry.no), row: found[0].row });
+}
+
+/* ---------- сметы ----------
+ * Черновики живут на вкладках «Сметы» и «Сметы, строки» таблицы объекта и в деньги объекта не входят.
+ * После утверждения строки переходят в «Работы», оттуда сумма сама попадает в «Смету» на «Сводке».
+ */
+const ESTIMATE_STATES = ['черновик', 'отправлена', 'отменена'], BASIS_CLIENT = 'цена заказчику', BASIS_COST = 'себестоимость';
+function readEstimates_(spreadsheet) {
+  const heads = table_(spreadsheet, ESTIMATES_TAB, ESTIMATE_FIELDS, true), lines = table_(spreadsheet, ESTIMATE_LINES_TAB, ESTIMATE_LINE_FIELDS, true);
+  return heads ? heads.rows.map(h => Object.assign({}, h, { lines: lines ? lines.rows.filter(l => l.id === h.id) : [] })) : [];
+}
+function estimateTable_(spreadsheet, name, fields) {
+  ensureEstimateSheet_(spreadsheet, name, Object.keys(fields));
+  return table_(spreadsheet, name, fields);
+}
+function summaryPlace_(spreadsheet) {
+  const sheet = spreadsheet.getSheetByName('Сводка'), values = sheet.getDataRange().getValues();
+  const head = values.findIndex(row => row[0] === 'Подобъект'), total = values.findIndex((row, i) => i > head && row[0] === 'Итого');
+  if (head < 0 || total < head + 2) fail_('На «Сводке» не нашёл таблицу подобъектов');
+  return { sheet: sheet, titles: values[head], total: total + 1, rowOf: sub => values.findIndex((row, i) => i > head && i < total && row[0] === sub) + 1 };
+}
+function summaryCell_(place, sub, title) {
+  const row = place.rowOf(sub), column = place.titles.indexOf(title) + 1;
+  return row && column ? place.sheet.getRange(row, column) : null;
+}
+// Новая работа на «Сводке». Строку вставляем внутрь таблицы, перед последней: так итоги сами захватывают её.
+function addSub_(spreadsheet, name) {
+  const place = summaryPlace_(spreadsheet), sheet = place.sheet, row = place.total - 1, width = place.titles.length;
+  sheet.insertRowBefore(row);
+  sheet.getRange(row + 1, 1, 1, width).copyTo(sheet.getRange(row, 1, 1, width));
+  const formulas = sheet.getRange(row, 1, 1, width).getFormulas()[0], fixed = { 'Подобъект': plain_(name), 'Статус': 'предложение', 'С КБ рассчитались': 'нет' };
+  place.titles.forEach((title, i) => {
+    if (formulas[i] || title === 'Доля Олега') return;
+    sheet.getRange(row, i + 1).setValue(fixed[title] || '');
+  });
+  SpreadsheetApp.flush();
+}
+// На «Сводке» черновая сумма первой неутверждённой сметы работы.
+function showDraft_(spreadsheet, sub) {
+  SpreadsheetApp.flush();
+  const draft = readEstimates_(spreadsheet).find(e => e.sub === sub && (e.state === 'черновик' || e.state === 'отправлена'));
+  const cell = summaryCell_(summaryPlace_(spreadsheet), sub, 'Черновик сметы, €');
+  if (cell) cell.setValue(draft && number_(draft.total) ? round2_(draft.total) : '');
+}
+function saveEstimate_(entry) {
+  const e = entry.estimate || {}, lines = e.lines || [], sub = String(e.sub || '').trim(), spreadsheet = openObject_(entry.objectId);
+  if (!e.id || !sub) fail_('У сметы нет номера или работы');
+  if (ESTIMATE_STATES.indexOf(e.state) < 0) fail_('Неизвестное состояние сметы');
+  if ([BASIS_CLIENT, BASIS_COST].indexOf(e.basis) < 0) fail_('Не указано, какие цены в смете');
+  if (lines.length > 500 || lines.some(l => !String(l.name || '').trim())) fail_('В смете есть строка без названия');
+  const markup = number_(e.markup);
+  if (markup < 0 || markup > 5) fail_('Проверьте наценку');
+  let heads = table_(spreadsheet, ESTIMATES_TAB, ESTIMATE_FIELDS, true);
+  const known = heads && heads.rows.find(r => r.id === e.id);
+  if (known && known.state === 'утверждена') fail_('Смета уже утверждена. Меняйте цены в самой работе');
+  if (entry.newSub && !readSummary_(spreadsheet).subs.some(s => s.name.toLowerCase() === sub.toLowerCase())) addSub_(spreadsheet, sub);
+  requireSub_(spreadsheet, sub);
+  heads = estimateTable_(spreadsheet, ESTIMATES_TAB, ESTIMATE_FIELDS);
+  const table = estimateTable_(spreadsheet, ESTIMATE_LINES_TAB, ESTIMATE_LINE_FIELDS), old = table.rows.filter(r => r.id === e.id).map(r => r.row);
+  const has = v => v !== '' && v !== null && v !== undefined, qty = letter_(table, 'qty'), price = letter_(table, 'price');
+  // Сначала новые строки, потом удаляем прежние: при обрыве связи повтор уберёт лишнее, а смета не пропадёт.
+  appendRows_(table, lines.map(l => ({
+    id: e.id, section: l.section || '', name: String(l.name).trim(), unit: l.unit || '', qty: has(l.qty) ? number_(l.qty) : '', price: has(l.price) ? number_(l.price) : '',
+    sum: r => '=IF(OR(' + qty + r + '="",' + price + r + '=""),"",' + qty + r + '*' + price + r + ')', note: l.note || ''
+  })));
+  for (let end = old.length - 1; end >= 0;) {
+    let start = end;
+    while (start > 0 && old[start - 1] === old[start] - 1) start--;
+    table.sheet.deleteRows(old[start], end - start + 1);
+    end = start - 1;
+  }
+  const columnOf = key => letter_(table, key), range = key => "'" + ESTIMATE_LINES_TAB + "'!$" + columnOf(key) + ':$' + columnOf(key);
+  const cells = {
+    id: e.id, sub: sub, title: e.title || sub, state: e.state, basis: e.basis, markup: markup, terms: e.terms || '', note: e.note || '', updated: new Date().toISOString(),
+    total: r => '=SUMIFS(' + range('sum') + ',' + range('id') + ',' + letter_(heads, 'id') + r + ')*(1+' + letter_(heads, 'markup') + r + ')'
+  };
+  if (known) setCells_(heads, known.row, cells); else appendRow_(heads, cells);
+  showDraft_(spreadsheet, sub);
+  SpreadsheetApp.flush();
+  return { ok: true, no: e.id };
+}
+function approveEstimate_(entry) {
+  const spreadsheet = openObject_(entry.objectId), found = readEstimates_(spreadsheet).find(e => e.id === entry.estimateId);
+  if (!found) fail_('Смета не найдена, обновите объект');
+  if (found.state === 'утверждена') return rememberEntry_(entry.id, { ok: true, no: found.id });
+  const priced = found.lines.filter(l => typeof l.sum === 'number');
+  if (!priced.length) fail_('В смете нет ни одной строки с ценой');
+  requireSub_(spreadsheet, found.sub);
+  const table = table_(spreadsheet, 'Работы', Object.assign({ 'Откуда': 'source' }, WORK_FIELDS)), mark = 'смета ' + found.id;
+  // Повтор после обрыва: строки этой сметы уже перенесены, второй раз не добавляем.
+  if (!table.rows.some(r => r.source === mark)) {
+    const many = new Set(found.lines.map(l => l.section)).size > 1, names = found.lines.map(l => (many && l.section ? l.section + ': ' : '') + l.name);
+    const mine = table.rows.filter(r => r.sub === found.sub && r.status !== 'Отменено');
+    const twins = mine.filter(r => typeof r.sum === 'number' && names.some(n => n.toLowerCase() === String(r.name).trim().toLowerCase()));
+    if (twins.length && !entry.force) return { duplicates: twins.map(r => ({ where: 'Работы', no: '№ ' + r.no, date: '', supplier: r.sub, what: String(r.name), sum: euro_(r.sum) })) };
+    // Строки без цены были заглушками: их заменяет смета.
+    const blank = mine.filter(r => typeof r.sum !== 'number'), single = blank.length === 1 ? blank[0] : {}, first = nextNumber_(table.rows);
+    const sum = letter_(table, 'sum'), done = letter_(table, 'done'), qty = letter_(table, 'qty'), price = letter_(table, 'price');
+    appendRows_(table, found.lines.map((l, i) => {
+      const ok = typeof l.sum === 'number';
+      return {
+        no: first + i, sub: found.sub, name: names[i], unit: l.unit, qty: l.qty, price: ok ? l.price * (1 + number_(found.markup)) : '',
+        sum: ok ? r => '=' + qty + r + '*' + price + r : '', status: single.status || 'Не начато', done: typeof single.done === 'number' ? single.done : '',
+        doneSum: r => '=IF(' + sum + r + '="",0,' + sum + r + '*' + done + r + ')', source: mark
+      };
+    }));
+    blank.forEach(r => setCells_(table, r.row, { status: 'Отменено' }));
+  }
+  const heads = table_(spreadsheet, ESTIMATES_TAB, ESTIMATE_FIELDS);
+  setCells_(heads, found.row, { state: 'утверждена', updated: new Date().toISOString() });
+  const status = summaryCell_(summaryPlace_(spreadsheet), found.sub, 'Статус');
+  if (status && status.getValue() === 'предложение') status.setValue('в работе');
+  showDraft_(spreadsheet, found.sub);
+  return rememberEntry_(entry.id, { ok: true, no: found.id });
+}
+
+// Новый объект: своя таблица «Учёт …» с теми же вкладками, что у остальных.
+function addObject_(entry) {
+  const title = String(entry.title || '').trim(), sub = String(entry.sub || '').trim() || title;
+  if (title.length < 2 || title.length > 60 || /^[=+@'-]/.test(title)) fail_('Проверьте название объекта');
+  if (ledgerFiles_().some(f => f.title.toLowerCase() === (LEDGER_PREFIX + title).toLowerCase())) fail_('Объект «' + title + '» уже есть');
+  const spreadsheet = SpreadsheetApp.create(LEDGER_PREFIX + title), first = spreadsheet.getSheets()[0];
+  first.setName('Сводка');
+  const tab = (name, about, hint, headers) => {
+    const sheet = spreadsheet.insertSheet(name);
+    sheet.getRange(1, 1).setValue(title + ': ' + about);
+    sheet.getRange(2, 1).setValue(hint);
+    sheet.getRange(4, 1, 1, headers.length).setValues([headers]).setFontWeight('bold');
+    sheet.setFrozenRows(4);
+  };
+  tab('Работы', 'работы и смета', 'Цена заказчику без НДС.', Object.keys(WORK_FIELDS).concat(['Начало', 'Конец', 'Откуда']));
+  tab('Расходы', 'расходы', 'Один чек, одна строка. Номер пишется на бумажном чеке.', Object.keys(EXPENSE_FIELDS));
+  tab('Рабочие', 'дни рабочих', '8 часов = 1 день, полдня = 0,5.', Object.keys(DAY_FIELDS));
+  tab('Поступления', 'полученные деньги', 'Каждый платёж отдельной строкой.', Object.keys(INCOME_FIELDS));
+  tab('За заказчика', 'покупки за заказчика', 'Заказчик возвращает один к одному.', Object.keys(CLIENT_BUY_FIELDS));
+  const head = ['Подобъект', 'Статус', 'Смета, €', 'Черновик сметы, €', 'Получено, €', 'Заказчик должен, €', 'Рабочие, €', 'Подрядчики, €', 'Материалы и прочее, €', 'Весь расход, €', 'Прибыль, €', 'К себе-стоимости', 'Доля Олега', 'Вам, €', 'КБ, €', 'С КБ рассчитались', 'Вложено ваших, €', 'По смете: что есть и чего не хватает'];
+  const sumIf = (name, sum, column, more) => 'SUMIFS(\'' + name + '\'!$' + sum + '$5:$' + sum + '$3000,\'' + name + '\'!$' + column + '$5:$' + column + '$3000,$A11' + (more || '') + ')';
+  const type = ',\'Расходы\'!$D$5:$D$3000,"Подрядчик"', unpaid = ',\'Расходы\'!$I$5:$I$3000,"нет"', half = entry.shared ? 0.5 : 1;
+  const row = [plain_(sub), 'предложение', '=' + sumIf('Работы', 'G', 'B'), '', '=' + sumIf('Поступления', 'F', 'C'), '=IF(OR(C11=0,B11="предложение"),0,C11-E11)',
+    '=' + sumIf('Рабочие', 'H', 'D'), '=' + sumIf('Расходы', 'G', 'C', type), '=' + sumIf('Расходы', 'G', 'C') + '-H11', '=G11+H11+I11',
+    '=IF(OR(C11=0,B11="предложение"),0,C11-J11)', '=IF(OR(J11=0,C11=0),0,K11/J11)', half, '=K11*M11', '=K11-N11', half === 1 ? 'не делится' : 'нет',
+    '=IF(B11="в работе",MAX(IF(C11=0,-1000000,0),J11-E11-' + sumIf('Расходы', 'G', 'C', unpaid) + '),0)', ''];
+  // Диапазоны начинаются с шапки: тогда строка, вставленная первой, тоже попадает в итог.
+  const total = head.map((t, i) => { const c = String.fromCharCode(65 + i); return i === 0 ? 'Итого' : i === 11 ? '=IF(J12=0,0,K12/J12)' : [1, 12, 15, 17].indexOf(i) >= 0 ? '' : '=SUM(' + c + '10:' + c + '11)'; });
+  first.getRange(1, 1).setValue(title);
+  first.getRange(2, 1).setValue('Считается сама из остальных вкладок. Руками меняют только статус и долю.');
+  first.getRange(4, 1, 5, 2).setValues([
+    ['Заработано вами, €', '=SUMIFS(N10:N11,B10:B11,"закрыто")'], ['Должен заказчик, €', '=F12'], ['Вложено ваших денег, €', '=Q12'],
+    ['Не оплачено поставщикам, €', '=SUMIFS(\'Расходы\'!$G$5:$G$3000,\'Расходы\'!$I$5:$I$3000,"нет")'], ['Заказчик вернёт за покупки, €', '=SUM(\'За заказчика\'!$E$5:$E$3000)-SUM(\'За заказчика\'!$F$5:$F$3000)']
+  ]);
+  first.getRange(10, 1, 3, head.length).setValues([head, row, total]);
+  first.getRange(10, 1, 1, head.length).setFontWeight('bold');
+  first.setFrozenRows(10);
+  SpreadsheetApp.flush();
+  // В папку учёта только готовая таблица: недоделанную ERP не увидит.
+  DriveApp.getFileById(spreadsheet.getId()).moveTo(ledgersFolder_());
+  return rememberEntry_(entry.id, { ok: true, no: '', objectId: spreadsheet.getId() });
 }
 
 // Запустите один раз из редактора после обновления: Google спросит доступ к Диску, в журнале появится список найденных таблиц.

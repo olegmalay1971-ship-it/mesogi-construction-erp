@@ -99,3 +99,17 @@
 .more-fields summary{cursor:pointer;color:var(--blue);font-weight:650;padding:8px 0;min-height:40px}.more-fields[open]>*{margin-bottom:12px}.grid3.keep3{grid-template-columns:1fr 1fr 1fr}
 .lg-done summary{cursor:pointer;min-height:40px}.lg-done summary small{display:block;color:var(--muted);font-size:12px;margin:3px 0 0 16px}button.lg-row:disabled{opacity:1;cursor:default}
 select.lg-search{background:#fff}
+
+.lg-object-title{font-size:20px;margin:24px 0 0}.lg-ests{padding:0;overflow:hidden}
+.lg-est{border-left:6px solid var(--est,#c9d1e0)}.lg-ests .lg-est{padding:12px 14px;border-left:6px solid var(--est,#c9d1e0)}.lg-est em{font-style:normal;font-weight:650;color:var(--est-text,inherit)}
+.lg-est.draft{--est:#e2b007;--est-text:#7a5b00}.lg-est.sent{--est:#2f6fe4;--est-text:#1f55b5}.lg-est.ok{--est:#1d9a57;--est-text:#147343}.lg-est.closed{--est:#a3acbb;--est-text:#5b6575}.lg-est.none{--est:#dc5b4b;--est-text:#a8382a}
+.lg-badge{display:inline-block;color:var(--est-text);font-weight:650;margin-right:10px}.lg-approve{margin-top:14px}
+.lg-fields textarea{width:100%;border:1px solid var(--border);border-radius:8px;padding:10px;font:inherit}
+/* Единый шаблон документов для заказчика, на экране и в PDF */
+.doc{--ink:#1d2433;--line:#cfd6e2}.doc-head{display:flex;justify-content:space-between;align-items:baseline;padding-bottom:10px;border-bottom:3px solid var(--ink)}.doc-head b{font-size:17px;letter-spacing:.12em}
+#printDoc .doc h1,.lg-paper .doc h1{font-size:24px;margin:18px 0 12px}
+.doc-facts{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px}.doc-facts span{display:block;font-size:12px;color:#5b6575}.doc-facts b{font-size:15px}
+.doc th{border-bottom:1.5px solid var(--ink)!important;font-size:12px;color:#5b6575}.doc td:first-child,.doc th:first-child{width:44px;color:#5b6575}.doc td small{display:inline!important}
+.doc .sum .all{border-top:2px solid var(--ink)!important}.doc-end{break-inside:avoid}.doc-terms{margin-top:18px}.doc-terms p{margin:4px 0 0}
+.doc-signs{display:grid;grid-template-columns:1fr 1fr;gap:40px;margin-top:56px}.doc-signs div{border-top:1px solid var(--ink);padding-top:6px;font-size:12px;color:#5b6575}
+.lg-fields [hidden]{display:none}
