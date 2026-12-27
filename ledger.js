@@ -322,7 +322,7 @@ window.ledgerPrices=()=>{if(page==='materials'||page==='works')draw()};
 // Черновики лежат на вкладке «Сметы» таблицы объекта. Утверждённая смета это работы с ценой, отдельной копии у неё нет.
 const est={tab:'open',objectId:'',id:'',sub:'',client:false,back:'estimates'};
 // Вознаграждение считается от итога и стоит под ним; цены строк заказчик видит без него. В утверждённой смете это отдельная работа.
-const FEE='Вознаграждение за организацию работ',feeText=share=>`${FEE}, ${pct(share)}, согласовано с заказчиком`,isFee=l=>String(l.name).startsWith(FEE);
+const FEE_START='Вознаграждение за организацию работ',FEE=FEE_START+' и амортизация оборудования',feeText=share=>`${FEE}, ${pct(share)}, согласовано с заказчиком`,isFee=l=>String(l.name).startsWith(FEE_START);
 const BASIS_CLIENT='цена заказчику',BASIS_COST='себестоимость';
 const EST_CLASS={'черновик':'draft','отправлена':'sent','утверждена':'ok','закрыта':'closed','сметы нет':'none'};
 const estObjects=()=>objects().filter(o=>!o.problem&&(!est.objectId||o.id===est.objectId)&&(est.tab==='closed'||!isArchive(o)));
@@ -407,7 +407,7 @@ function estimateHtml(){
 function docPaper({title,facts,table,sums,after='',fine,terms,signs}){
  return `<div class="doc"><div class="doc-head"><h1>${esc(title)}</h1><span>${new Date().toLocaleDateString('ru-RU')}</span></div>`+
   `<div class="doc-facts">${facts.map(([k,v])=>`<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>${table}${sums}${after}`+
-  `<div class="doc-end">${terms?`<div class="doc-terms"><b>Условия</b><p>${esc(terms).replace(/\n/g,'<br>')}</p></div>`:''}<p class="lg-fine">${esc(fine)}</p>${signs?'<div class="doc-signs"><div>Подрядчик</div><div>Заказчик</div></div>':''}</div></div>`;
+  `<div class="doc-end">${terms?`<div class="doc-terms"><b>Примечания</b><p>${esc(terms).replace(/\n/g,'<br>')}</p></div>`:''}<p class="lg-fine">${esc(fine)}</p>${signs?'<div class="doc-signs"><div>Подрядчик</div><div>Заказчик</div></div>':''}</div></div>`;
 }
 // Перечень после двоеточия печатаем под названием: «Работа: резка, подготовка».
 const workText=name=>{const i=String(name).indexOf(': ');return i>0?`${esc(name.slice(0,i))}<small class="doc-parts">${esc(name.slice(i+2))}</small>`:esc(name)};
@@ -494,7 +494,7 @@ const estimateActions={
  estline:d=>lineForm(d.i===undefined?undefined:+d.i),
  estwork:d=>{objectId=est.page;openEntry('work',{objectId,work:details[objectId].works.find(w=>w.row===+d.row)})},
  eststate:d=>changeEst(e=>{e.state=d.state}),
- estsetup:()=>{const {e}=currentEstimate();openForm('Настройки сметы',field('Название, его видит заказчик',`<input name="title" value="${esc(e.title||e.sub)}" required autocomplete="off">`)+basisFields(e.basis,num(e.markup))+field('Условия для заказчика: сроки, оплата',`<textarea name="terms" rows="3">${esc(e.terms)}</textarea>`)+field('Заметка для себя, заказчик не увидит',`<textarea name="note" rows="3">${esc(e.note)}</textarea>`),async v=>{const markup=readMarkup(v);if(markup!==null&&await changeEst(x=>{Object.assign(x,{title:v.title.trim(),basis:v.basis,markup,terms:v.terms.trim(),note:v.note.trim()})}))closeModals()})},
+ estsetup:()=>{const {e}=currentEstimate();openForm('Настройки сметы',field('Название, его видит заказчик',`<input name="title" value="${esc(e.title||e.sub)}" required autocomplete="off">`)+basisFields(e.basis,num(e.markup))+field('Примечания под сметой, заказчик их видит: что не учтено, сроки, оплата',`<textarea name="terms" rows="3">${esc(e.terms)}</textarea>`)+field('Заметка для себя, заказчик не увидит',`<textarea name="note" rows="3">${esc(e.note)}</textarea>`),async v=>{const markup=readMarkup(v);if(markup!==null&&await changeEst(x=>{Object.assign(x,{title:v.title.trim(),basis:v.basis,markup,terms:v.terms.trim(),note:v.note.trim()})}))closeModals()})},
  estdrop:async()=>{const {e}=currentEstimate();if(confirm(`Удалить черновик «${e.title||e.sub}»?`)&&await changeEst(x=>{x.state='отменена'},`Удалён черновик «${e.title||e.sub}»`))go('estimates')},
  estreopen:async d=>{
   const c=currentEstimate(),e=c.approved.find(x=>x.id===d.est);if(!e)return;
