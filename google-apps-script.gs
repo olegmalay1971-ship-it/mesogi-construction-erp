@@ -855,6 +855,8 @@ function addObject_(entry) {
   if (title.length < 2 || title.length > 60 || /^[=+@'-]/.test(title)) fail_('Проверьте название объекта');
   if (ledgerFiles_().some(f => f.title.toLowerCase() === (LEDGER_PREFIX + title).toLowerCase())) fail_('Объект «' + title + '» уже есть');
   const spreadsheet = SpreadsheetApp.create(LEDGER_PREFIX + title), first = spreadsheet.getSheets()[0];
+  // Как у остальных таблиц: в русской раскладке Google не понимает запятые в формулах.
+  spreadsheet.setSpreadsheetLocale('en_GB');
   first.setName('Сводка');
   const tab = (name, about, hint, headers) => {
     const sheet = spreadsheet.insertSheet(name);
@@ -886,6 +888,8 @@ function addObject_(entry) {
   first.getRange(10, 1, 3, head.length).setValues([head, row, total]);
   first.getRange(10, 1, 1, head.length).setFontWeight('bold');
   first.setFrozenRows(10);
+  ['B4:B8', 'C11:K12', 'N11:O12', 'Q11:Q12'].forEach(a => first.getRange(a).setNumberFormat('#,##0.00'));
+  ['L11:L12', 'M11:M12'].forEach(a => first.getRange(a).setNumberFormat('0%'));
   SpreadsheetApp.flush();
   // В папку учёта только готовая таблица: недоделанную ERP не увидит.
   DriveApp.getFileById(spreadsheet.getId()).moveTo(ledgersFolder_());
