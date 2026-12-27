@@ -320,7 +320,7 @@ window.ledgerPrices=()=>{if(page==='materials'||page==='works')draw()};
 
 /* ---------- сметы ---------- */
 // Черновики лежат на вкладке «Сметы» таблицы объекта. Утверждённая смета это работы с ценой, отдельной копии у неё нет.
-const est={tab:'open',objectId:'',id:'',sub:'',client:false,split:false,back:'estimates'};
+const est={tab:'open',objectId:'',id:'',sub:'',client:false,split:true,back:'estimates'};
 const BASIS_CLIENT='цена заказчику',BASIS_COST='себестоимость';
 const EST_CLASS={'черновик':'draft','отправлена':'sent','утверждена':'ok','закрыта':'closed','сметы нет':'none'};
 const estObjects=()=>objects().filter(o=>!o.problem&&(!est.objectId||o.id===est.objectId)&&(est.tab==='closed'||!isArchive(o)));
@@ -369,7 +369,7 @@ function closedEstimates(o){
  const list=o.subs.filter(s=>s.status==='закрыто'&&num(s.estimate));if(!list.length)return '';
  return `<h2 class="lg-title">${esc(o.title)}: ${list.length}<span>${cash(list.reduce((a,s)=>a+num(s.estimate),0))}</span></h2><section class="lg-card lg-ests">${list.map(s=>estRow('закрыта',s.name,`получено ${cash(s.received)}`,cash(s.estimate),`data-do="worksestimate" data-id="${esc(o.id)}" data-i="${o.subs.indexOf(s)}"`)).join('')}</section>`;
 }
-function showEstimate(objectId,id,sub){est.back=['object','sub'].includes(page)?page:page==='estimate'?est.back:'estimates';Object.assign(est,{page:objectId,id,sub,client:false,split:false});go('estimate');openObject(objectId)}
+function showEstimate(objectId,id,sub){est.back=['object','sub'].includes(page)?page:page==='estimate'?est.back:'estimates';Object.assign(est,{page:objectId,id,sub,client:false,split:true});go('estimate');openObject(objectId)}
 // Открытая смета в одном виде: черновик или утверждённые работы.
 function currentEstimate(){
  const o=byObject(est.page);if(!o)return null;
@@ -386,7 +386,7 @@ function estimateHtml(){
  const view=`<div class="lg-choice"><button class="${est.client?'':'active'}" data-do="estview" data-v="">Для меня</button><button class="${est.client?'active':''}" data-do="estview" data-v="1">Для заказчика</button></div>`;
  const top=estBack()+head(c.title,details[o.id],est.client?'<button class="primary" data-do="print">PDF / Печать</button>':e?'<button class="primary" data-do="estline">+ Строка</button>':'')+`<p class="meta">Объект: ${esc(o.title)}${c.title===c.sub?'':`. Работа: ${esc(c.sub)}`}</p>`+view;
  const warn=[pending?`Красным отмечено то, что требует согласования: ${pending}.${blank?` Из них без цены для заказчика: ${blank}, в сумму они не входят.`:''}`:'',cost&&!c.markup?'Это себестоимость, наценки нет. Заказчику пока не отправляйте: впишите наценку в «Настройки сметы».':''].filter(Boolean).map(x=>`<div class="lg-note lg-note-red">${x}</div>`).join('');
- if(est.client)return top+warn+(c.markup?`<div class="lg-choice"><button class="${est.split?'':'active'}" data-do="estsplit" data-v="">Наценка внутри цен</button><button class="${est.split?'active':''}" data-do="estsplit" data-v="1">Отдельной строкой</button></div>`:'')+
+ if(est.client)return top+warn+(c.markup?`<div class="lg-choice"><button class="${est.split?'active':''}" data-do="estsplit" data-v="1">Наценка отдельной строкой</button><button class="${est.split?'':'active'}" data-do="estsplit" data-v="">Внутри цен</button></div>`:'')+
   `<p class="meta lg-swipe">Таблица шире экрана, двигайте её пальцем вбок. В PDF она помещается целиком.</p><div class="lg-paper-wrap"><div class="lg-paper">${estimatePaper()}</div></div>`+(e&&e.state==='черновик'?'<button class="secondary lg-wide" data-do="eststate" data-state="отправлена">Отметить: отправлена заказчику</button>':'');
  const row=([l,i])=>{const sum=lineSum(l),red=e?isPending(l):sum===null,pend=red?' lg-pend':'',text=`<div>${esc(l.name)}<small>${filled(l.qty)?`${qtyText(l.qty)} ${esc(l.unit)}`:'количество не указано'}${filled(l.price)?` × ${money(l.price)}`:''}${plainNote(l)?` · ${esc(plainNote(l))}`:''}</small>${red?pendingTag:''}</div><div class="r">${sum===null?'<span class="lg-bad">нет цены</span>':cash(sum)}</div>`;
   return e?`<button class="lg-row lg-link${pend}" data-do="estline" data-i="${i}">${text}<i>›</i></button>`:c.state==='утверждена'?`<button class="lg-row lg-link${pend}" data-do="estwork" data-row="${l.row}">${text}<i>›</i></button>`:`<div class="lg-row${pend}">${text}</div>`};
