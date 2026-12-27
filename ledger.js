@@ -67,7 +67,8 @@ async function enqueue(action,entry,label){
  toast(navigator.onLine&&connected()?'Записано, отправляю в таблицу':'Сохранено в телефоне, уйдёт при связи');
  send();return true;
 }
-function send(){if(!sending)sending=sendAll().finally(()=>{sending=null;draw()});return sending}
+// Цифры обновляем уже после отправки: запись, добавленная во время обновления, уходит сразу.
+function send(){if(!sending)sending=sendAll().finally(()=>{sending=null;draw()}).then(reloadAfter);return sending}
 async function sendAll(){
  if(!navigator.onLine||!connected())return;
  const touched=new Set();let done=0;
@@ -82,8 +83,11 @@ async function sendAll(){
   draw();
  }
  outbox.forEach(x=>delete x.failed);
- if(!done)return;
- toast(done===1?'Внесено в таблицу':`Внесено в таблицу: ${done}`);
+ if(done)toast(done===1?'Внесено в таблицу':`Внесено в таблицу: ${done}`);
+ return done?touched:null;
+}
+async function reloadAfter(touched){
+ if(!touched)return;
  await loadOverview();await loadPeople();
  for(const id of touched)if(id&&(details[id]||page==='object'&&id===objectId))await loadObject(id);
 }
