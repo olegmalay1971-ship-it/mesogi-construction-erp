@@ -7,7 +7,8 @@ const WORK_STATUSES=['Не начато','В работе','Выполнено',
 const TOOL='tool',ADVANCE='Аванс от КБ';
 const view=$('#ledgerView'),modal=$('#entryModal'),entryBody=$('#entryBody');
 let overview=null,people=null,details={},outbox=[],page='home',objectId='',objectTab='subs',openSubs=new Set(),expenseSearch='',loading='',problem='',sending=null;
-const report={objectId:'',audience:'client',stage:'interim',subs:null};
+const report={objectId:'',audience:'owner',stage:'interim',subs:null};
+let drill={key:'',objectId:''},showClosed=false;
 
 /* ---------- память телефона ---------- */
 const db=new Promise((resolve,reject)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>{r.result.createObjectStore('cache');r.result.createObjectStore('outbox',{keyPath:'id'})};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
@@ -54,6 +55,7 @@ async function refresh(){
  await loadOverview();
  if(problem)return;
  await loadPeople();
+ if(page==='drill'){if(drill.key==='unpaid')for(const o of drillObjects())await loadObject(o.id);return}
  const id=page==='object'?objectId:page==='reports'?report.objectId:'';
  if(id)await loadObject(id);
 }
@@ -98,19 +100,24 @@ async function decide(id,force){
 }
 
 /* ---------- экраны ---------- */
-function go(next,id=''){page=next;if(next==='object'){objectId=id;objectTab='subs';openSubs=new Set();expenseSearch='';openObject(id)}if(next==='reports')openObject(report.objectId||(report.objectId=active()[0]?.id||''));draw();scrollTo(0,0)}
+function go(next,id=''){page=next;if(next==='object'){objectId=id;objectTab='subs';openSubs=new Set();expenseSearch='';showClosed=false;openObject(id)}if(next==='reports')openObject(report.objectId||(report.objectId=active()[0]?.id||''));draw();scrollTo(0,0)}
+// Расшифровка цифры: какие строки её составили. Списки чеков лежат в объектах, поэтому догружаем их.
+async function openDrill(key,id=''){
+ drill={key,objectId:id};go('drill');
+ if(key==='unpaid'||key==='due')for(const o of drillObjects())await openObject(o.id);
+}
 async function openObject(id){
  if(!id)return;
  if(!details[id]){const saved=await cacheGet('object:'+id);if(saved&&!details[id]){details[id]=saved;draw()}}
- loadObject(id);
+ return loadObject(id);
 }
 function draw(){
  const estimates=page==='estimates';
  $('#estimateView').classList.toggle('hidden',!estimates);view.classList.toggle('hidden',estimates);
- $$('[data-page]').forEach(a=>a.classList.toggle('active',a.dataset.page===page||page==='object'&&a.dataset.page==='objects'));
+ $$('[data-page]').forEach(a=>a.classList.toggle('active',a.dataset.page===page||page==='object'&&a.dataset.page==='objects'||page==='drill'&&a.dataset.page===(drill.objectId?'objects':drill.key==='wages'?'people':'home')));
  if(estimates)return;
  const typing=document.activeElement?.id==='expenseSearch'?document.activeElement.selectionStart:null;
- view.innerHTML=notice()+outboxHtml()+({home:homeHtml,objects:objectsHtml,object:objectHtml,people:peopleHtml,reports:reportsHtml}[page])();
+ view.innerHTML=notice()+outboxHtml()+({home:homeHtml,objects:objectsHtml,object:objectHtml,people:peopleHtml,reports:reportsHtml,drill:drillHtml,help:helpHtml}[page])();
  if(typing!==null){const input=$('#expenseSearch');input?.focus();input?.setSelectionRange(typing,typing)}
 }
 function stamp(source){return source?.updatedAt?`Данные на ${new Date(source.updatedAt).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}`:''}
@@ -129,43 +136,46 @@ function outboxHtml(){
   const why=x.state==='twin'?`Похоже, уже внесено: ${x.twins.map(t=>`${t.where}, ${t.no}, ${dateText(t.date)}, ${t.supplier} ${t.what}, ${cash(t.sum)}`).map(esc).join('<br>')}`:esc(x.error);
   return `<div class="lg-row lg-ask"><div>${esc(x.label)}<small>${why}</small></div><div class="lg-buttons"><button class="secondary" data-do="drop" data-id="${x.id}">${x.state==='twin'?'Это повтор, удалить':'Удалить'}</button>${x.state==='twin'?`<button class="primary" data-do="force" data-id="${x.id}">Всё равно внести</button>`:''}</div></div>`}).join('')}</section>`;
 }
-const tiles=list=>`<div class="lg-tiles">${list.map(([label,value,cls])=>`<article class="${cls||''}"><span>${esc(label)}</span><strong>${value}</strong></article>`).join('')}</div>`;
+// Плитка с ключом открывает расшифровку, без ключа это просто цифра.
+const tiles=(list,id='')=>`<div class="lg-tiles">${list.map(([label,value,key,hint])=>{const body=`<span>${esc(label)}</span><strong>${value}</strong>${hint?`<small>${esc(hint)}</small>`:''}`;return key?`<button data-do="drill" data-key="${key}" data-id="${esc(id)}">${body}<i>›</i></button>`:`<article>${body}</article>`}).join('')}</div>`;
 const emptyText=()=>`<div class="empty"><b>${loading?'Загружаю из Google…':'Данных пока нет'}</b><span>${loading?'':'Появятся после первой загрузки из таблиц.'}</span></div>`;
 
 function homeHtml(){
  const list=active(),sum=label=>list.reduce((s,o)=>s+tile(o,label),0),owed=(people?.owed||[]).reduce((s,r)=>s+num(r.owed),0);
  const actions=[['expense','Чек'],['day','Рабочий день'],['payout','Выплата'],['income','Приход денег']];
- return head('Главная',overview)+`<div class="lg-quick">${actions.map(([k,t])=>`<button class="primary" data-do="add" data-kind="${k}">+ ${t}</button>`).join('')}</div>`+
-  (overview?tiles([['Вложено ваших денег',cash(sum('Вложено ваших денег'))],['Должны заказчики',cash(sum('Должен заказчик')+sum('Заказчик вернёт'))],['Не оплачено поставщикам',cash(sum('Не оплачено поставщикам'))],['К выплате рабочим',people?cash(owed):'…']])+list.map(objectCard).join(''):emptyText());
+ return head('Главная',overview)+`<h2 class="lg-title">Что внести</h2><div class="lg-quick">${actions.map(([k,t])=>`<button class="primary" data-do="add" data-kind="${k}">+ ${t}</button>`).join('')}</div>`+
+  (overview?'<h2 class="lg-title">Деньги сейчас. Нажмите на цифру, чтобы увидеть, из чего она</h2>'+tiles([['Вложено ваших денег',cash(sum('Вложено')),'invested','потрачено больше, чем получено'],['Должны заказчики',cash(sum('Должен заказчик')+sum('Заказчик вернёт')),'due','по утверждённым сметам и покупкам'],['Не оплачено поставщикам',cash(sum('Не оплачено поставщикам')),'unpaid','материалы и подрядчики'],['К выплате рабочим',people?cash(owed):'…','wages',people?`за дни с ${dateText(people.since)}`:'']])+'<h2 class="lg-title">Объекты</h2>'+list.map(objectCard).join(''):emptyText());
 }
 function objectCard(o){
  if(o.problem)return `<div class="lg-card"><h2>${esc(o.title)}</h2><p class="lg-bad">${esc(o.problem)}</p></div>`;
  const t=o.total||{},open=openSubsOf(o).length;
- return `<button class="lg-card lg-object" data-do="object" data-id="${esc(o.id)}"><h2>${esc(o.title)}</h2><div class="meta">${open?`в работе: ${open}`:'закрыт'}</div><dl><div><dt>Смета</dt><dd>${cash(t.estimate)}</dd></div><div><dt>Получено</dt><dd>${cash(t.received)}</dd></div><div><dt>Расход</dt><dd>${cash(t.cost)}</dd></div><div><dt>Вложено ваших</dt><dd>${cash(tile(o,'Вложено ваших денег'))}</dd></div></dl></button>`;
+ return `<button class="lg-card lg-object" data-do="object" data-id="${esc(o.id)}"><h2>${esc(o.title)}</h2><div class="meta">${open?`открытых работ: ${open}`:'закрыт'}</div><dl><div><dt>Смета</dt><dd>${cash(t.estimate)}</dd></div><div><dt>Получено</dt><dd>${cash(t.received)}</dd></div><div><dt>Расход</dt><dd>${cash(t.cost)}</dd></div><div><dt>Вложено ваших</dt><dd>${cash(tile(o,'Вложено'))}</dd></div></dl></button>`;
 }
 function objectsHtml(){
  const archive=objects().filter(isArchive);
  return head('Объекты',overview)+(overview?active().map(objectCard).join('')+(archive.length?`<h2 class="lg-title">Архив</h2>${archive.map(objectCard).join('')}`:''):emptyText());
 }
 const marginOf=s=>num(s.estimate)?num(s.profit)/num(s.estimate):null;
+const tileKey=label=>label.startsWith('Вложено')?'invested':/^(Должен заказчик|Заказчик вернёт)/.test(label)?'due':label.startsWith('Не оплачено')?'unpaid':'';
 function objectHtml(){
  const o=byObject(objectId);if(!o)return head('Объект')+emptyText();
  const full=details[objectId],tabs=[['subs','Работы'],['expenses','Чеки'],['days','Дни'],['money','Деньги']];
  return head(o.title,full,`<button class="primary" data-do="report" data-id="${esc(o.id)}">Отчёт</button>`)+
-  tiles((o.tiles||[]).map(t=>[t.label.replace(/, €$/,''),cash(t.value)]))+
+  tiles((o.tiles||[]).filter(t=>t.value).map(t=>[t.label.replace(/, €$/,''),cash(t.value),tileKey(t.label)]),o.id)+
   `<div class="lg-tabs">${tabs.map(([k,t])=>`<button class="${objectTab===k?'active':''}" data-do="tab" data-tab="${k}">${t}</button>`).join('')}</div>`+
   (objectTab==='subs'?subsHtml(o,full):full?({expenses:expensesHtml,days:daysHtml,money:moneyHtml}[objectTab])(full):emptyText());
 }
 function subsHtml(o,full){
- // Сначала то, что в работе.
- return o.subs.map((s,i)=>[s,i]).sort((a,b)=>(a[0].status==='закрыто')-(b[0].status==='закрыто')).map(([s,i])=>{
+ // Сначала то, что в работе. Закрытые открываются кнопкой внизу.
+ const all=o.subs.map((s,i)=>[s,i]),closed=all.filter(([s])=>s.status==='закрыто'),current=all.filter(([s])=>s.status!=='закрыто'),folded=current.length&&closed.length;
+ return [...current,...(folded&&!showClosed?[]:closed)].map(([s,i])=>{
   const open=openSubs.has(s.name),margin=marginOf(s),works=(full?.works||[]).filter(w=>w.sub===s.name);
   const estimate=num(s.estimate)?cash(s.estimate):num(s.draft)?`черновик ${cash(s.draft)}`:'нет сметы';
   return `<section class="lg-card lg-sub"><button class="lg-subhead" data-do="sub" data-i="${i}" aria-expanded="${open}"><span><b>${esc(s.name)}</b><small class="lg-status ${s.status==='закрыто'?'closed':''}">${esc(s.status)}</small></span><i>${open?'−':'+'}</i></button>
   <dl><div><dt>Смета</dt><dd>${estimate}</dd></div><div><dt>Получено</dt><dd>${cash(s.received)}</dd></div><div><dt>Расход</dt><dd>${cash(s.cost)}</dd></div><div><dt>Прибыль</dt><dd>${margin===null?'–':`${cash(s.profit)}, ${pct(margin)}`}</dd></div></dl>
   ${open?`<div class="lg-more"><p>Рабочие ${cash(s.labour)} · Подрядчики ${cash(s.contractors)} · Материалы ${cash(s.materials)}</p>${s.note?`<p class="meta">${esc(s.note)}</p>`:''}
    ${works.map(w=>`<button class="lg-work" data-do="work" data-row="${w.row}" ${s.status==='закрыто'?'disabled':''}><span>${esc(w.name)}<small>${typeof w.qty==='number'?`${qtyText(w.qty)} ${esc(w.unit)} × ${cash(w.price)}`:'цена не назначена'}</small></span><span class="r">${priced(w)?cash(w.sum):'–'}<small>${esc(w.status)}${typeof w.done==='number'?`, ${pct(w.done)}`:''}</small></span></button>`).join('')||(full?'<p class="meta">Работ нет</p>':'<p class="meta">Загружаю…</p>')}
-   ${s.status==='закрыто'?'':`<div class="lg-buttons"><button class="secondary" data-do="add" data-kind="work" data-sub="${i}">+ Работа</button><button class="secondary" data-do="add" data-kind="expense" data-sub="${i}">+ Чек</button><button class="secondary" data-do="add" data-kind="day" data-sub="${i}">+ День</button></div>`}</div>`:''}</section>`}).join('');
+   ${s.status==='закрыто'?'':`<div class="lg-buttons"><button class="secondary" data-do="add" data-kind="work" data-sub="${i}">+ Работа</button><button class="secondary" data-do="add" data-kind="expense" data-sub="${i}">+ Чек</button><button class="secondary" data-do="add" data-kind="day" data-sub="${i}">+ День</button></div>`}</div>`:''}</section>`}).join('')+(folded?`<button class="secondary lg-wide" data-do="closed">${showClosed?'Скрыть закрытые':`Показать закрытые: ${closed.length}`}</button>`:'');
 }
 const recent=rows=>[...rows].sort((a,b)=>String(b.date).localeCompare(String(a.date))||b.row-a.row);
 function rowsHtml(list,make,limit=60){return list.length?`<section class="lg-card">${list.slice(0,limit).map(make).join('')}${list.length>limit?`<p class="meta">Показаны последние ${limit} из ${list.length}</p>`:''}</section>`:'<div class="empty"><b>Записей нет</b></div>'}
@@ -182,37 +192,89 @@ function moneyHtml(o){
   (o.split.length?`<h2 class="lg-title">Раздел с КБ</h2><section class="lg-card">${o.split.map(x=>`<div class="lg-row"><div>${esc(x.label.replace(/, €$/,''))}</div><div class="r">${cash(x.value)}</div></div>`).join('')}</section>`:'');
 }
 function peopleHtml(){
- if(!people)return head('Табель')+emptyText();
+ if(!people)return head('Рабочие и выплаты')+emptyText();
  const owed=people.owed.filter(r=>num(r.owed)||num(r.daysCount));
- return head('Табель',people,'<button class="primary" data-do="add" data-kind="day">+ День</button><button class="primary" data-do="add" data-kind="payout">+ Выплата</button>')+
+ return head('Рабочие и выплаты',people,'<button class="primary" data-do="add" data-kind="day">+ День</button><button class="primary" data-do="add" data-kind="payout">+ Выплата</button>')+
   `<h2 class="lg-title">К выплате, считая с ${esc(dateText(people.since))}</h2>`+rowsHtml(owed,r=>`<div class="lg-row"><div><b>${esc(r.worker)}</b><small>${qtyText(r.daysCount)} дн., начислено ${cash(r.earned)}, выплачено ${cash(r.paidOut)}</small></div><div class="r"><b>${cash(r.owed)}</b></div></div>`)+
   (people.payouts.length?`<h2 class="lg-title">Выплаты</h2>`+rowsHtml(recent(people.payouts),r=>`<div class="lg-row"><div><b>${esc(r.worker)}</b><small>${esc(dateText(r.date))} · ${esc(r.period)} · подпись: ${esc(r.signed||'нет')}</small></div><div class="r">${cash(r.sum)}</div></div>`):'')+
   `<h2 class="lg-title">Последние дни</h2>`+rowsHtml(people.timesheet,r=>`<div class="lg-row"><div><b>${esc(r.worker)}</b> ${esc(r.what)}<small>${esc(dateText(r.date))} · ${esc(r.object===r.sub?r.sub:`${r.object}, ${r.sub}`)}</small></div><div class="r">${cash(r.sum)}<small>${qtyText(r.hours)} ч</small></div></div>`);
 }
+
+/* ---------- расшифровка цифр ---------- */
+const drillObjects=()=>drill.objectId?[byObject(drill.objectId)].filter(Boolean):active().filter(o=>!o.problem);
+const DRILLS={
+ invested:['Вложено ваших денег','Работы, на которые потрачено больше, чем за них получено. Разница пока ваша.'],
+ due:['Должны заказчики','Работы с утверждённой сметой, оплаченные не полностью, и покупки, которые заказчик ещё не вернул. Работы без утверждённой цены сюда не попадают.'],
+ unpaid:['Не оплачено поставщикам','Чеки и счета с отметкой «не оплачено». Оплатили, нажмите «Оплачено».'],
+ wages:['К выплате рабочим','Начислено за дни минус записанные выплаты.']
+};
+const drillRow=(title,small,value,act='')=>`<div class="lg-row"><div><b>${esc(title)}</b><small>${esc(small)}</small></div><div class="r"><b>${cash(value)}</b>${act}</div></div>`;
+function drillHtml(){
+ const [title,about]=DRILLS[drill.key],wages=drill.key==='wages';
+ const back=`<button class="lg-back" data-do="${drill.objectId?'object':'home'}" data-id="${esc(drill.objectId)}">← ${drill.objectId?esc(byObject(drill.objectId)?.title):'Главная'}</button>`;
+ if(wages?!people:!overview)return back+head(title)+emptyText();
+ const parts=wages?[wagesPart()]:drillObjects().map(drillPart).filter(x=>x.total||x.rows.length),total=round2(parts.reduce((s,x)=>s+x.total,0));
+ return back+head(title,wages?people:overview)+`<section class="lg-card lg-total"><strong>${cash(total)}</strong><p>${esc(about)}</p></section>`+
+  parts.map(x=>`${x.title?`<h2 class="lg-title">${esc(x.title)}<span>${cash(x.total)}</span></h2>`:''}<section class="lg-card">${x.rows.join('')}</section>`).join('')+(parts.some(x=>x.rows.length)?'':'<div class="empty"><b>Ничего нет, всё закрыто</b></div>');
+}
+function drillPart(o){
+ const full=details[o.id],total=drill.key==='invested'?tile(o,'Вложено'):drill.key==='due'?round2(tile(o,'Должен заказчик')+tile(o,'Заказчик вернёт')):tile(o,'Не оплачено поставщикам');
+ let rows=[],shown=0;const add=(value,html)=>{shown+=value;rows.push(html)};
+ if(drill.key==='invested')[...o.subs].filter(s=>num(s.invested)>0).sort((a,b)=>b.invested-a.invested).forEach(s=>add(s.invested,drillRow(s.name,`потрачено ${cash(s.cost)}, получено ${cash(s.received)}`,s.invested)));
+ if(drill.key==='due'){
+  o.subs.filter(s=>num(s.due)>0).sort((a,b)=>b.due-a.due).forEach(s=>add(s.due,drillRow(s.name,`смета ${cash(s.estimate)}, получено ${cash(s.received)}`,s.due)));
+  const back=tile(o,'Заказчик вернёт');if(back)add(back,drillRow('Покупки за заказчика','ваши деньги, он возвращает один к одному. Список: объект, вкладка «Деньги»',back));
+ }
+ if(drill.key==='unpaid')(full?recent(full.expenses.filter(x=>x.paid==='нет')):[]).forEach(x=>add(num(x.sum),drillRow([x.supplier||x.type,x.what].filter(Boolean).join(', '),`${x.no} · ${dateText(x.date)} · ${x.sub}`,x.sum,`<button class="secondary" data-do="paid" data-object="${esc(o.id)}" data-row="${x.row}">Оплачено</button>`)));
+ const rest=round2(total-shown);
+ if(drill.key==='unpaid'&&!full)rows=[`<p class="meta">${loading?'Загружаю список…':'Список появится, когда будет связь.'}</p>`];
+ else if(Math.abs(rest)>.01)rows.push(drillRow('Остальное','посчитано в таблице, без отдельной строки',rest));
+ return{title:drill.objectId?'':o.title,total,rows};
+}
+function wagesPart(){
+ const owed=people.owed.filter(r=>num(r.owed)).sort((a,b)=>b.owed-a.owed);
+ return{title:'',total:round2(owed.reduce((s,r)=>s+num(r.owed),0)),rows:owed.map(r=>{
+  const days=people.timesheet.filter(d=>d.worker===r.worker&&d.date>=people.since).map(d=>`${dateText(d.date).slice(0,5)}: ${d.sub}, ${cash(d.sum)}`);
+  return drillRow(r.worker,`${qtyText(r.daysCount)} дн., начислено ${cash(r.earned)}, выплачено ${cash(r.paidOut)}`,r.owed,num(r.owed)>0?`<button class="secondary" data-do="add" data-kind="payout" data-worker="${esc(r.worker)}" data-sum="${r.owed}">Выплатить</button>`:'').replace('</small></div>',`</small>${days.map(d=>`<small>${esc(d)}</small>`).join('')}</div>`)})};
+}
+
+/* ---------- инструкция ---------- */
+const HELP=[
+ ['Каждый день',['<b>Купили что-то.</b> Кнопка «+ Чек» внизу. Сфотографируйте чек, впишите сумму и магазин, выберите объект и работу. Нажмите «Внести».','<b>Рабочий отработал день.</b> Главная, «+ Рабочий день». Выберите рабочего, часы и работу. Ставка подставится сама.','<b>Отдали деньги рабочему.</b> Главная, «+ Выплата».','<b>Заказчик заплатил.</b> Главная, «+ Приход денег».']],
+ ['Посмотреть деньги',['На «Главной» четыре цифры. Нажмите на любую, откроется список, из чего она сложилась.','<b>Вложено ваших денег:</b> работы, где вы потратили больше, чем получили.','<b>Должны заказчики:</b> утверждённая смета минус оплаты, плюс покупки за заказчика.','<b>Не оплачено поставщикам:</b> счета, которые ещё не закрыты. Оплатили, нажмите «Оплачено».','<b>К выплате рабочим:</b> кому сколько и за какие дни.']],
+ ['Объект',['«Объекты», выберите объект. Нажмите на работу, увидите её состав и расходы.','<b>Цена заказчику.</b> Нажмите на строку внутри работы, впишите количество и цену. Пока цены нет, в смете стоит «черновик» или «нет сметы», и прибыль не считается.','<b>Готовность.</b> Там же, поле «Готово, %». Без него промежуточный отчёт считает работу за 0%.']],
+ ['Отчёты',['<b>Для меня:</b> расходы, прибыль и маржинальность. Заказчику не отправлять.','<b>Для заказчика:</b> работы, цены, готовность и оплаты, без ваших расходов.','<b>Промежуточный:</b> сколько сделано на сегодня. <b>Конечный:</b> все работы как готовые, для расчёта в конце.','В «Что включить» отметьте нужные работы. «PDF / Печать» сохранит отчёт, чтобы отправить.']],
+ ['Если что-то не так',['<b>Нет интернета.</b> Вносите как обычно. Запись подождёт в телефоне и уйдёт сама, сверху будет «Ещё не в таблице».','<b>«Похоже, уже внесено».</b> ERP нашла такой же чек. Если это он, нажмите «Это повтор, удалить».','<b>Ошиблись в записи.</b> Удалить внесённое из ERP нельзя, исправьте строку в Google Таблице объекта.','<b>Цифры старые.</b> Нажмите «Обновить» справа вверху.']]
+];
+const helpHtml=()=>`<div class="lg-head"><h1>Как пользоваться</h1></div>${HELP.map(([t,rows])=>`<section class="lg-card lg-help"><h2>${t}</h2><ul>${rows.map(x=>`<li>${x}</li>`).join('')}</ul></section>`).join('')}`;
 
 /* ---------- отчёты ---------- */
 function chosenSubs(o){const all=o.subs.map(s=>s.name),chosen=report.subs?all.filter(n=>report.subs.has(n)):openSubsOf(o).map(s=>s.name);return o.subs.filter(s=>chosen.includes(s.name))}
 // Служебные строки сверки заказчику показываем нейтрально.
 const clientWorkName=w=>num(w.sum)<0&&w.status!=='Отменено'?'Корректировка итога':String(w.name).replace(/^(Основная|Доп):\s*/,'');
 function clientReport(o){
- const interim=report.stage==='interim',subs=chosenSubs(o),all=subs.length===o.subs.length;let done=0,received=0,estimate=0,skipped=0,unmarked=0;
+ const interim=report.stage==='interim',subs=chosenSubs(o),all=subs.length===o.subs.length;const anyPrice=subs.some(s=>o.works.some(w=>w.sub===s.name&&priced(w)));let done=0,received=0,advance=0,estimate=0,unmarked=0,partly=0;const waiting=[];
  const blocks=subs.map(s=>{
-  const works=o.works.filter(w=>w.sub===s.name),list=works.filter(priced);skipped+=works.length-list.length;
-  received+=num(s.received);
+  const works=o.works.filter(w=>w.sub===s.name),list=works.filter(priced),got=num(s.received),paid=`<td class="r">${got?money(got):'–'}</td>`;
+  // Цена не утверждена: заказчик видит работу и свой аванс, но не нашу черновую сумму.
+  if(!list.length){waiting.push(s.name);advance+=got;return `<tbody><tr class="sec"><td>${esc(s.name)}</td><td colspan="${!anyPrice?1:interim?5:3}" class="wait">цена согласовывается</td>${paid}</tr></tbody>`}
+  if(list.length<works.length)partly+=works.length-list.length;
+  received+=got;
   const rows=list.map(w=>{const share=interim?doneShare(w):1,sum=round2(w.sum*share);if(interim&&typeof w.done!=='number'&&w.status!=='Выполнено'&&w.status!=='Отменено')unmarked++;estimate+=w.sum;done+=sum;
-   return `<tr><td>${esc(clientWorkName(w))}</td><td class="r">${typeof w.qty==='number'?`${qtyText(w.qty)} ${esc(w.unit)}`:''}</td><td class="r">${typeof w.price==='number'?money(w.price):''}</td><td class="r">${money(w.sum)}</td>${interim?`<td class="r">${pct(share)}</td><td class="r">${money(sum)}</td>`:''}</tr>`}).join('');
-  if(!rows)return '';
+   return `<tr><td>${esc(clientWorkName(w))}</td><td class="r">${typeof w.qty==='number'?`${qtyText(w.qty)} ${esc(w.unit)}`:''}</td><td class="r">${typeof w.price==='number'?money(w.price):''}</td><td class="r">${money(w.sum)}</td>${interim?`<td class="r">${pct(share)}</td><td class="r">${money(sum)}</td>`:''}<td></td></tr>`}).join('');
   const total=round2(list.reduce((a,w)=>a+w.sum,0)),ready=round2(list.reduce((a,w)=>a+round2(w.sum*doneShare(w)),0));
-  return `<tbody><tr class="sec"><td colspan="3">${esc(s.name)}</td><td class="r">${money(total)}</td>${interim?`<td></td><td class="r">${money(ready)}</td>`:''}</tr>${rows}</tbody>`}).join('');
- const buys=all||subs.some(s=>s.status!=='закрыто')?tile(o,'Заказчик вернёт'):0,left=round2(done+buys-received);
+  return `<tbody><tr class="sec"><td colspan="3">${esc(s.name)}</td><td class="r">${money(total)}</td>${interim?`<td></td><td class="r">${money(ready)}</td>`:''}${paid}</tr>${rows}</tbody>`}).join('');
+ const buys=all||subs.some(s=>s.status!=='закрыто')?tile(o,'Заказчик вернёт'):0,left=round2(done+buys-received),hasPrices=waiting.length<subs.length;
  const warnings=[];
- if(skipped)warnings.push(`Работ без цены: ${skipped}. В отчёт не вошли, но полученные по ним деньги учтены.`);
+ if(waiting.length)warnings.push(`Нет утверждённой цены: ${waiting.length} из ${subs.length}. Заказчик увидит у них «цена согласовывается». Чтобы появилась сумма, откройте объект, нажмите на работу и впишите количество и цену.`);
+ if(partly)warnings.push(`В работах с ценой есть строки без цены: ${partly}. В отчёт они не вошли.`);
  if(unmarked)warnings.push(`Не отмечена готовность у работ: ${unmarked}. Они посчитаны как 0%. Отметьте процент в объекте.`);
- if(!interim){const open=subs.filter(s=>s.status!=='закрыто').length;if(open)warnings.push(`Ещё не закрыто подобъектов: ${open}. Конечный отчёт считает их выполненными полностью.`)}
- if(!blocks)return{html:'',warnings:[...warnings,'В выбранном нет ни одной работы с ценой.']};
+ if(!interim){const open=subs.filter(s=>s.status!=='закрыто').length;if(open)warnings.push(`Ещё не закрыто работ: ${open}. Конечный отчёт считает их выполненными полностью.`)}
+ if(!subs.length)return{html:'',warnings:['Отметьте, что включить в отчёт.']};
+ const sums=hasPrices||buys?sumBlock([...(interim&&hasPrices?[['Всего по смете',estimate]]:[]),...(hasPrices?[['Выполнено работ на',done]]:[]),...(buys?[['Куплено за заказчика',buys]]:[]),...(hasPrices?[[waiting.length?'Получено за работы с ценой':'Получено',received]]:[])],[left<0?'Аванс, ещё не закрытый работами':'К оплате',Math.abs(left)]):'';
  return{warnings,html:paperHead(o,interim?'Промежуточный отчёт о выполненных работах':'Конечный отчёт о выполненных работах')+
-  `<table><thead><tr><th>Работа</th><th class="r">Объём</th><th class="r">Цена</th><th class="r">Сумма</th>${interim?'<th class="r">Готово</th><th class="r">Выполнено на</th>':''}</tr></thead>${blocks}</table>`+
-  sumBlock([...(interim?[['Всего по смете',estimate]]:[]),['Выполнено работ на',done],...(buys?[['Куплено за заказчика',buys]]:[]),['Получено',received]],[left<0?'Аванс, ещё не закрытый работами':'К оплате',Math.abs(left)])+'<p class="lg-fine">Цены без НДС.</p>'};
+  `<table${anyPrice?'':' class="short"'}><thead><tr><th>Работа</th>${anyPrice?`<th class="r">Объём</th><th class="r">Цена</th><th class="r">Сумма</th>${interim?'<th class="r">Готово</th><th class="r">Выполнено на</th>':''}`:'<th class="r">Стоимость</th>'}<th class="r">Получено</th></tr></thead>${blocks}</table>`+
+  sums+(advance?sumBlock([],['Получено авансом, цена согласовывается',advance]):'')+'<p class="lg-fine">Цены без НДС.</p>'};
 }
 function ownerReport(o){
  const subs=chosenSubs(o),sum=k=>round2(subs.reduce((a,s)=>a+num(s[k]),0)),withPrice=subs.filter(s=>num(s.estimate)),revenue=round2(withPrice.reduce((a,s)=>a+num(s.estimate),0)),profit=round2(withPrice.reduce((a,s)=>a+num(s.profit),0));
@@ -231,9 +293,9 @@ function reportsHtml(){
  const chosen=new Set(chosenSubs(o).map(s=>s.name));
  return head('Отчёты',details[report.objectId],`<button class="primary" data-do="print" ${built?.html?'':'disabled'}>PDF / Печать</button>`)+
   `<section class="lg-card lg-setup"><label>Объект<select id="reportObject">${objects().filter(x=>!x.problem).map(x=>`<option value="${esc(x.id)}" ${x.id===report.objectId?'selected':''}>${esc(x.title)}</option>`).join('')}</select></label>
-  ${choice('audience',[['client','Для заказчика'],['owner','Для вас, с прибылью']])}${choice('stage',[['interim','Промежуточный'],['final','Конечный']])}
+  ${choice('audience',[['owner','Для меня, с прибылью'],['client','Для заказчика']])}${choice('stage',[['interim','Промежуточный'],['final','Конечный']])}
   <details ${report.subs?'open':''}><summary>Что включить: ${chosen.size} из ${o.subs.length}</summary><div class="lg-buttons"><button class="secondary" data-do="pick" data-pick="all">Всё</button><button class="secondary" data-do="pick" data-pick="open">В работе</button><button class="secondary" data-do="pick" data-pick="closed">Закрытые</button></div>${o.subs.map((s,i)=>`<label class="lg-check"><input type="checkbox" data-subcheck="${i}" ${chosen.has(s.name)?'checked':''}><span>${esc(s.name)} <small>${esc(s.status)}</small></span></label>`).join('')}</details></section>`+
-  (built?`${built.warnings.map(w=>`<div class="lg-note">${esc(w)}</div>`).join('')}${report.audience==='owner'?'<div class="lg-note">Внутренний отчёт: себестоимость и доли. Заказчику не отправлять.</div>':''}${built.html?`<div class="lg-paper-wrap"><div class="lg-paper">${built.html}</div></div>`:''}`:emptyText());
+  (built?`${built.warnings.map(w=>`<div class="lg-note">${esc(w)}</div>`).join('')}${report.audience==='owner'?'<div class="lg-note">Внутренний отчёт: себестоимость и доли. Заказчику не отправлять.</div>':''}${built.html?`<p class="meta lg-swipe">Таблица шире экрана, двигайте её пальцем вбок. В PDF она помещается целиком.</p><div class="lg-paper-wrap"><div class="lg-paper">${built.html}</div></div>`:''}`:emptyText());
 }
 // Общая печать приложения: на экране отчётов печатаем отчёт, на экране сметы смету.
 window.ledgerPrint=()=>{if(page!=='reports')return false;$('#printDoc').innerHTML=buildReport()?.html||'';return true};
@@ -260,6 +322,8 @@ function openEntry(kind,preset={}){
   income:()=>`<div class="grid2 keep2">${sum}${date}</div>${objectField}${subField}${f('От кого',`<select name="from">${payers.map(x=>`<option>${esc(x)}</option>`).join('')}</select>`)}${f('За что','<input name="what" autocomplete="off" placeholder="аванс, платёж, наличные">')}`,
   work:()=>`${w?`<p class="meta">${esc(w.sub)}</p>`:objectField+subField}${f('Работа',`<input name="name" value="${esc(w?.name)}" required autocomplete="off">`)}<div class="grid3 keep3">${f('Кол-во',`<input name="qty" inputmode="decimal" value="${w&&typeof w.qty==='number'?String(w.qty).replace('.',','):''}">`)}${f('Ед.',`<input name="unit" value="${esc(w?.unit)}">`)}${f('Цена, €',`<input name="price" inputmode="decimal" value="${w&&typeof w.price==='number'?String(w.price).replace('.',','):''}">`)}</div><div class="grid2 keep2">${f('Статус',`<select name="status">${WORK_STATUSES.map(s=>`<option ${s===(w?.status||'В работе')?'selected':''}>${s}</option>`).join('')}</select>`)}${f('Готово, %',`<input name="done" inputmode="numeric" value="${w&&typeof w.done==='number'?Math.round(w.done*100):''}" placeholder="0–100">`)}</div><p class="meta">Цена заказчику без НДС. Она сразу попадает в «Смету» объекта.</p>`
  }[kind]();
+ if(preset.worker)entryBody.querySelector('[name=worker]').value=preset.worker;
+ if(preset.sum)entryBody.querySelector('[name=sum]').value=String(preset.sum).replace('.',',');
  fillSubs();closeModals();modal.classList.add('open');modal.scrollTop=0;
 }
 function fillSubs(){
@@ -311,12 +375,12 @@ entryBody.addEventListener('change',async e=>{
 /* ---------- нажатия ---------- */
 const actions={
  refresh,settings:openSyncSettings,
- add:d=>{const sub=d.sub!==undefined?byObject(objectId).subs[+d.sub].name:undefined;openEntry(d.kind,sub?{objectId,sub}:{})},
- object:d=>go('object',d.id),
+ add:d=>{const sub=d.sub!==undefined?byObject(objectId).subs[+d.sub].name:undefined;openEntry(d.kind,sub?{objectId,sub}:{worker:d.worker,sum:d.sum})},
+ object:d=>go('object',d.id),home:()=>go('home'),drill:d=>openDrill(d.key,d.id),closed:()=>{showClosed=!showClosed;draw()},
  tab:d=>{objectTab=d.tab;draw()},
  sub:d=>{const n=byObject(objectId).subs[+d.i].name;openSubs.has(n)?openSubs.delete(n):openSubs.add(n);draw()},
  work:d=>openEntry('work',{objectId,work:details[objectId].works.find(w=>w.row===+d.row)}),
- paid:d=>{const x=details[objectId].expenses.find(r=>r.row===+d.row);if(confirm(`Отметить оплаченным: ${x.supplier}, ${money(x.sum)}?`))enqueue('setPaid',{objectId,no:x.no,sum:x.sum},`Оплачен чек ${x.no}, ${x.supplier}, ${money(x.sum)}`)},
+ paid:d=>{const id=d.object||objectId,x=details[id].expenses.find(r=>r.row===+d.row);if(confirm(`Отметить оплаченным: ${x.supplier}, ${money(x.sum)}?`))enqueue('setPaid',{objectId:id,no:x.no,sum:x.sum},`Оплачен чек ${x.no}, ${x.supplier}, ${money(x.sum)}`)},
  report:d=>{report.objectId=d.id;report.subs=null;go('reports')},
  set:d=>{report[d.key]=d.value;draw()},
  pick:d=>{const o=byObject(report.objectId);report.subs=new Set(o.subs.filter(s=>d.pick==='all'||(s.status==='закрыто')===(d.pick==='closed')).map(s=>s.name));draw()},

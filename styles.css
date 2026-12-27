@@ -78,6 +78,12 @@
 .lg-fields{display:flex;flex-direction:column;gap:13px}.lg-fields .grid3.keep3{grid-template-columns:1fr 1fr 1fr}
 .form .lg-photo{border:1.5px dashed #9fb0d3;border-radius:10px;padding:14px;align-items:center;text-align:center;color:var(--blue);font-size:15px;font-weight:650;cursor:pointer}.lg-photo input{position:absolute;opacity:0;width:1px!important;height:1px;padding:0!important}.lg-photo img{max-height:150px;max-width:100%;border-radius:6px}
 .lg-paper-wrap{overflow:auto;background:#fff;border:1px solid var(--border);border-radius:12px}.lg-paper{min-width:680px;padding:24px;font-size:13px}.lg-paper header{display:flex;justify-content:space-between;font-weight:650}.lg-paper h1{font-size:21px;margin:14px 0 6px}.lg-paper table{width:100%;border-collapse:collapse}.lg-paper th,.lg-paper td{text-align:left;padding:6px;border-bottom:1px solid var(--border);vertical-align:top}.lg-paper .r{text-align:right;white-space:nowrap}.lg-paper small{display:block;color:var(--muted)}.lg-paper .sec td{background:#eef1f5;font-weight:700}.lg-paper .sum{width:60%;margin:14px 0 0 auto}.lg-paper .sum div{display:flex;justify-content:space-between;gap:12px;padding:4px 0}.lg-paper .sum .all{border-top:1px solid #111;font-size:17px}.lg-fine{color:var(--muted);font-size:12px}
+.lg-tiles button{position:relative;text-align:left;background:#fff;border:1px solid #b9c7e6;border-radius:10px;padding:12px 26px 12px 14px;color:var(--text)}.lg-tiles button:active{background:#eef3ff}.lg-tiles button i{position:absolute;right:11px;top:50%;transform:translateY(-50%);font-style:normal;font-size:22px;color:var(--blue)}.lg-tiles small{display:block;margin-top:4px;font-size:12px;color:var(--muted)}
+.lg-title span{float:right}.lg-back{border:0;background:transparent;color:var(--blue);font-size:15px;font-weight:650;padding:8px 8px 8px 0;margin-bottom:4px;min-height:44px}.lg-wide{width:100%;min-height:46px}
+.lg-total strong{font-size:26px}.lg-total p{margin:6px 0 0;color:var(--muted);font-size:14px}
+.lg-help ul{margin:10px 0 0;padding-left:20px}.lg-help li{margin-bottom:9px;font-size:15px;line-height:1.45}
+.wait{font-weight:400!important;font-style:italic;text-align:right!important}
+.nav small{display:block;margin:16px 10px 6px;font-size:11px;opacity:.6}
 .bottom .bottom-add{color:var(--blue);font-weight:750;font-size:13px}
 @media(max-width:760px){
  .lg-quick{grid-template-columns:1fr 1fr}.lg-tiles{grid-template-columns:1fr 1fr}.lg-card dl{grid-template-columns:1fr 1fr}
@@ -86,3 +92,6 @@
  #entryForm .modal-actions{position:sticky;bottom:0;background:#fff;padding:12px 0}#entryForm .modal-actions .primary{flex:1;min-height:48px}
 }
 @media print{#printDoc table.tight{font-size:8pt}#printDoc table.tight th,#printDoc table.tight td{padding:4pt 3pt}#printDoc table.tight small{font-size:7pt}#printDoc .lg-fine{font-size:9pt;color:#444}}
+.lg-paper .sum strong,.lg-paper .sum b,#printDoc .sum strong,#printDoc .sum b{white-space:nowrap}
+.lg-swipe{display:none}
+@media(max-width:760px){.lg-swipe{display:block}.lg-swipe:has(+ .lg-paper-wrap .short){display:none}.lg-paper:has(.short){min-width:0;padding:16px 12px}.lg-paper:has(.short) .sum{width:100%}}
