@@ -337,10 +337,11 @@ const filled=v=>v!==''&&v!==null&&v!==undefined;
 const lineSum=l=>filled(l.qty)&&filled(l.price)?num(l.qty)*num(l.price):null;
 const linesSum=lines=>lines.reduce((s,l)=>s+(lineSum(l)||0),0);
 // Строки раздела «Наши расходы» видит только владелец: в цену, документ заказчику и «Работы» они не идут.
-const COST_SECTION='Наши расходы',isOwn=l=>l.section===COST_SECTION,clientLines=lines=>lines.filter(l=>!isOwn(l)),ownLines=lines=>lines.filter(isOwn);
+// «Далее требуется» заказчик видит под итогом: цены предварительные, в сумму и в «Работы» не идут.
+const COST_SECTION='Наши расходы',LATER_SECTION='Далее требуется',isOwn=l=>l.section===COST_SECTION,isLater=l=>l.section===LATER_SECTION,clientLines=lines=>lines.filter(l=>!isOwn(l)&&!isLater(l)),ownLines=lines=>lines.filter(isOwn),laterLines=lines=>lines.filter(isLater);
 const estTotal=e=>round2(linesSum(clientLines(e.lines))*(1+num(e.markup)));
 // Красным: строка без цены или с ценой, которую ещё нужно согласовать (отметка стоит в начале заметки, поэтому видна и в таблице).
-const PENDING='Требует согласования',isMarked=l=>String(l.note||'').startsWith(PENDING),isPending=l=>lineSum(l)===null||isMarked(l),plainNote=l=>isMarked(l)?l.note.slice(PENDING.length).replace(/^[.,:;\s]+/,''):l.note||'';
+const PENDING='Требует согласования',isMarked=l=>String(l.note||'').startsWith(PENDING),isPending=l=>!isLater(l)&&(lineSum(l)===null||isMarked(l)),plainNote=l=>isMarked(l)?l.note.slice(PENDING.length).replace(/^[.,:;\s]+/,''):l.note||'';
 const pendingTag=`<span class="lg-pend-tag">${PENDING}</span>`;
 const estPending=id=>outbox.some(x=>x.action==='saveEstimate'&&x.entry.estimate.id===id);
 const bySection=lines=>{const groups=new Map();lines.forEach((l,i)=>{const k=l.section||'';if(!groups.has(k))groups.set(k,[]);groups.get(k).push([l,i])});return [...groups]};
@@ -377,8 +378,10 @@ function currentEstimate(){
  const o=byObject(est.page);if(!o)return null;
  if(est.id){const e=draftsOf(o).find(x=>x.id===est.id);return e?{o,e,sub:e.sub,title:e.title||e.sub,state:e.state,markup:num(e.markup),basis:e.basis,lines:e.lines,total:estTotal(e)}:null}
  const s=o.subs.find(x=>x.name===est.sub);if(!s)return null;
- const lines=(details[o.id]?.works||[]).filter(w=>w.sub===s.name&&w.status!=='Отменено').map(w=>({...w,name:String(w.name).replace(/^(Основная|Доп):\s*/,''),section:''}));
- return{o,s,sub:s.name,title:s.name,state:s.status==='закрыто'?'закрыта':'утверждена',markup:0,basis:BASIS_CLIENT,lines,total:num(s.estimate)};
+ // Раздел в «Работах» записан в начале названия: возвращаем его по утверждённой смете, оттуда же берём «Далее требуется».
+ const approved=(details[o.id]?.estimates||[]).filter(x=>x.state==='утверждена'&&x.sub===s.name),sections=[...new Set(approved.flatMap(x=>clientLines(x.lines).map(l=>l.section)).filter(Boolean))];
+ const lines=(details[o.id]?.works||[]).filter(w=>w.sub===s.name&&w.status!=='Отменено').map(w=>{const name=String(w.name).replace(/^(Основная|Доп):\s*/,''),section=sections.find(x=>name.startsWith(x+': '))||'';return{...w,name:section?name.slice(section.length+2):name,section}});
+ return{o,s,approved,later:approved.flatMap(x=>laterLines(x.lines)),sub:s.name,title:s.name,state:s.status==='закрыто'?'закрыта':'утверждена',markup:0,basis:BASIS_CLIENT,lines,total:num(s.estimate)};
 }
 const estBack=()=>`<button class="lg-back" data-do="estback">← ${est.back==='object'?esc(byObject(est.page)?.title):est.back==='sub'?esc(subName):'Сметы'}</button>`;
 function estimateHtml(){
@@ -390,29 +393,37 @@ function estimateHtml(){
  const warn=[pending?`Красным отмечено то, что требует согласования: ${pending}.${blank?` Из них без цены для заказчика: ${blank}, в сумму они не входят.`:''}`:'',cost&&!c.markup?'Это себестоимость, наценки нет. Заказчику пока не отправляйте: впишите наценку в «Настройки сметы».':''].filter(Boolean).map(x=>`<div class="lg-note lg-note-red">${x}</div>`).join('');
  if(est.client)return top+warn+
   `<p class="meta lg-swipe">Таблица шире экрана, двигайте её пальцем вбок. В PDF она помещается целиком.</p><div class="lg-paper-wrap"><div class="lg-paper">${estimatePaper()}</div></div>`+(e&&e.state==='черновик'?'<button class="secondary lg-wide" data-do="eststate" data-state="отправлена">Отметить: отправлена заказчику</button>':'');
- const row=([l,i])=>{const sum=lineSum(l),red=e?isPending(l):sum===null,pend=red?' lg-pend':'',text=`<div>${esc(l.name)}<small>${filled(l.qty)?`${qtyText(l.qty)} ${esc(l.unit)}`:'количество не указано'}${filled(l.price)?` × ${money(l.price)}`:''}${plainNote(l)?` · ${esc(plainNote(l))}`:''}</small>${red?pendingTag:''}</div><div class="r">${sum===null?'<span class="lg-bad">нет цены</span>':cash(sum)}</div>`;
+ const row=([l,i])=>{const sum=lineSum(l),red=e?isPending(l):sum===null&&!isLater(l),pend=red?' lg-pend':'',text=`<div>${esc(l.name)}<small>${filled(l.qty)?`${qtyText(l.qty)} ${esc(l.unit)}`:'количество не указано'}${filled(l.price)?` × ${money(l.price)}`:''}${plainNote(l)?` · ${esc(plainNote(l))}`:''}</small>${red?pendingTag:''}</div><div class="r">${sum===null?isLater(l)?'уточняется':'<span class="lg-bad">нет цены</span>':cash(sum)}</div>`;
   return e?`<button class="lg-row lg-link${pend}" data-do="estline" data-i="${i}">${text}<i>›</i></button>`:c.state==='утверждена'?`<button class="lg-row lg-link${pend}" data-do="estwork" data-row="${l.row}">${text}<i>›</i></button>`:`<div class="lg-row${pend}">${text}</div>`};
- const groups=bySection(lines).filter(([name])=>name!==COST_SECTION),mine=bySection(lines).filter(([name])=>name===COST_SECTION),plain=round2(linesSum(priceLines)),spend=round2(linesSum(own)),noPrice=own.filter(l=>lineSum(l)===null).length;
+ const groups=bySection(lines).filter(([name])=>name!==COST_SECTION&&name!==LATER_SECTION),ahead=e?bySection(lines).filter(([name])=>name===LATER_SECTION):bySection(c.later||[]),mine=bySection(lines).filter(([name])=>name===COST_SECTION),plain=round2(linesSum(priceLines)),spend=round2(linesSum(own)),noPrice=own.filter(l=>lineSum(l)===null).length;
  const profit=own.length?`<p>Наши расходы ${cash(spend)}, останется ${cash(total-spend)}${total?`. Маржинальность ${pct((total-spend)/total)}`:''}</p>${noPrice?`<p class="lg-bad">Расходов без цены: ${noPrice}, останется меньше</p>`:''}`:'';
  return top+`<section class="lg-card lg-total lg-est ${EST_CLASS[c.state]}"><small class="lg-badge">${c.state}</small><strong>${cash(total)}</strong><p>${cost?`Себестоимость ${cash(plain)}${c.markup?`, наценка ${pct(c.markup)}: ${cash(total-plain)}. Маржинальность ${pct(c.markup/(1+c.markup))}`:''}`:c.markup?`Без наценки ${cash(plain)}, наценка ${pct(c.markup)}`:'Цены для заказчика, без НДС'}</p>${profit}${e?.note?`<p>${esc(e.note)}</p>`:''}${c.s?`<p>Получено ${cash(c.s.received)}, расход ${cash(c.s.cost)}</p>`:''}</section>`+warn+
   (groups.map(([name,rows])=>`${name||groups.length>1?`<h2 class="lg-title">${esc(name||'Без раздела')}<span>${cash(linesSum(rows.map(r=>r[0])))}</span></h2>`:''}<section class="lg-card">${rows.map(row).join('')}</section>`).join('')||'<div class="empty"><b>Строк пока нет</b><span>Добавьте первую кнопкой «+ Строка».</span></div>')+
+  ahead.map(([name,rows])=>`<h2 class="lg-title">${name}, вне суммы<span>${cash(linesSum(rows.map(r=>r[0])))}</span></h2><section class="lg-card">${rows.map(row).join('')}</section>`).join('')+
   mine.map(([name,rows])=>`<h2 class="lg-title">${name}, видите только вы<span>${cash(spend)}</span></h2><section class="lg-card">${rows.map(row).join('')}</section>`).join('')+
-  (e?`<div class="lg-buttons"><button class="primary" data-do="estline">+ Строка</button><button class="secondary" data-do="estsetup">Настройки сметы</button>${e.state==='отправлена'?'<button class="secondary" data-do="eststate" data-state="черновик">Вернуть в черновики</button>':''}<button class="secondary" data-do="estdrop">Удалить</button></div><button class="primary lg-wide lg-approve" data-do="estapprove">Заказчик согласен, утвердить</button>`:c.state==='утверждена'?`<p class="meta">Смета утверждена. Нажмите на строку, чтобы изменить цену или готовность. Дополнительные работы оформляйте новой сметой.</p><button class="secondary lg-wide" data-do="newestimate" data-id="${esc(o.id)}" data-i="${o.subs.indexOf(c.s)}">+ Допработы, новая смета</button>`:'');
+  (e?`<div class="lg-buttons"><button class="primary" data-do="estline">+ Строка</button><button class="secondary" data-do="estsetup">Настройки сметы</button>${e.state==='отправлена'?'<button class="secondary" data-do="eststate" data-state="черновик">Вернуть в черновики</button>':''}<button class="secondary" data-do="estdrop">Удалить</button></div><button class="primary lg-wide lg-approve" data-do="estapprove">Заказчик согласен, утвердить</button>`:c.state==='утверждена'?`<p class="meta">Смета утверждена. Нажмите на строку, чтобы изменить цену или готовность. Дополнительные работы оформляйте новой сметой.</p><button class="secondary lg-wide" data-do="newestimate" data-id="${esc(o.id)}" data-i="${o.subs.indexOf(c.s)}">+ Допработы, новая смета</button>${c.approved.map(x=>`<button class="secondary lg-wide" data-do="estreopen" data-est="${esc(x.id)}">Вернуть в черновики и изменить${c.approved.length>1?`: ${esc(x.title||x.sub)}`:''}</button>`).join('')}`:'');
 }
-// Единый вид документа для заказчика: шапка, сведения, таблица, итог, условия, подписи.
-function docPaper({title,facts,table,sums,fine,terms,signs}){
- return `<div class="doc"><div class="doc-head"><b>${esc(state.project.company)}</b><span>${new Date().toLocaleDateString('ru-RU')}</span></div><h1>${esc(title)}</h1>`+
-  `<div class="doc-facts">${facts.map(([k,v])=>`<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>${table}${sums}`+
+// Единый вид документа для заказчика: шапка, сведения, таблица, итог, условия, подписи. Названия компании в сметах пока нет (решение владельца).
+function docPaper({title,facts,table,sums,after='',fine,terms,signs}){
+ return `<div class="doc"><div class="doc-head"><h1>${esc(title)}</h1><span>${new Date().toLocaleDateString('ru-RU')}</span></div>`+
+  `<div class="doc-facts">${facts.map(([k,v])=>`<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>${table}${sums}${after}`+
   `<div class="doc-end">${terms?`<div class="doc-terms"><b>Условия</b><p>${esc(terms).replace(/\n/g,'<br>')}</p></div>`:''}<p class="lg-fine">${esc(fine)}</p>${signs?'<div class="doc-signs"><div>Подрядчик</div><div>Заказчик</div></div>':''}</div></div>`;
+}
+// Перечень после двоеточия печатаем под названием: «Работа: резка, подготовка».
+const workText=name=>{const i=String(name).indexOf(': ');return i>0?`${esc(name.slice(0,i))}<small class="doc-parts">${esc(name.slice(i+2))}</small>`:esc(name)};
+function laterPaper(lines){
+ if(!lines.length)return '';const sum=linesSum(lines);
+ return `<div class="doc-later"><h2>${LATER_SECTION}</h2><table><tbody>${lines.map(l=>`<tr><td>${workText(l.name)}</td><td class="r">${lineSum(l)===null?'цена уточняется':money(lineSum(l))}</td></tr>`).join('')}${sum?`<tr class="sec"><td>Предварительно</td><td class="r">${money(sum)}</td></tr>`:''}</tbody></table><p class="lg-fine">Цены предварительные, в сумму сметы не входят.</p></div>`;
 }
 function estimatePaper(){
  const c=currentEstimate();if(!c)return '';
  const all=clientLines(c.lines),fees=c.e?[]:all.filter(isFee),lines=all.filter(l=>!fees.includes(l)),groups=bySection(lines),many=groups.length>1||!!groups[0]?.[0];
- const body=groups.map(([name,rows],g)=>`<tbody>${many?`<tr class="sec"><td>${g+1}</td><td colspan="4">${esc(name||'Прочее')}</td><td class="r">${rows.some(([l])=>lineSum(l)!==null)?money(linesSum(rows.map(r=>r[0]))):''}</td></tr>`:''}${rows.map(([l],n)=>{const sum=lineSum(l),red=c.e?isPending(l):sum===null;return `<tr${red?' class="pend"':''}><td>${many?`${g+1}.${n+1}`:n+1}</td><td>${esc(l.name)}${red?` <small>${PENDING.toLowerCase()}</small>`:''}</td><td class="r">${filled(l.qty)?qtyText(l.qty):''}</td><td>${esc(l.unit)}</td><td class="r">${filled(l.price)?money(l.price):''}</td><td class="r">${sum===null?'':money(sum)}</td></tr>`}).join('')}</tbody>`).join('');
+ const body=groups.map(([name,rows],g)=>`<tbody>${many?`<tr class="sec"><td>${g+1}</td><td colspan="4">${esc(name||'Прочее')}</td><td class="r">${rows.some(([l])=>lineSum(l)!==null)?money(linesSum(rows.map(r=>r[0]))):''}</td></tr>`:''}${rows.map(([l],n)=>{const sum=lineSum(l),red=c.e?isPending(l):sum===null;return `<tr${red?' class="pend"':''}><td>${many?`${g+1}.${n+1}`:n+1}</td><td>${workText(l.name)}${red?` <small>${PENDING.toLowerCase()}</small>`:''}</td><td class="r">${filled(l.qty)?qtyText(l.qty):''}</td><td>${esc(l.unit)}</td><td class="r">${filled(l.price)?money(l.price):''}</td><td class="r">${sum===null?'':money(sum)}</td></tr>`}).join('')}</tbody>`).join('');
  const plain=round2(linesSum(lines)),blank=lines.some(l=>lineSum(l)===null),got=c.s?num(c.s.received):0,fee=c.markup?[[feeText(c.markup),round2(c.total-plain)]]:fees.map(l=>[esc(l.name),lineSum(l)||0]),rows=fee.length?[['Итого',plain],...fee]:[];
  return docPaper({title:c.e?'Предварительная смета':'Смета',facts:[['Объект',c.o.title],['Работа',c.title]],
   table:`<table><thead><tr><th>№</th><th>Наименование</th><th class="r">Кол-во</th><th>Ед.</th><th class="r">Цена</th><th class="r">Сумма</th></tr></thead>${body}</table>`,
   sums:sumBlock(rows,[fee.length?'Всего с вознаграждением':'Итого',c.total])+(got?`<div class="sum"><div><span>Получено</span><b>${money(got)}</b></div><div><span>${c.total-got<0?'Переплата':'Остаток к оплате'}</span><b>${money(Math.abs(round2(c.total-got)))}</b></div></div>`:''),
+  after:laterPaper(c.e?laterLines(c.lines):c.later||[]),
   fine:`${c.basis===BASIS_COST||lines.some(l=>/материал/i.test(l.section))?'Материалы с НДС, работа без НДС.':'Цены без НДС.'}${lines.some(l=>c.e?isPending(l):lineSum(l)===null)?' Строки, отмеченные красным, требуют согласования.':''}${blank?' Строки без цены в итог не вошли.':''}`,terms:c.e?.terms,signs:c.state!=='закрыта'});
 }
 /* Правка сметы. Каждое изменение сразу уходит в очередь; неотправленную прежнюю версию заменяем новой. */
@@ -431,17 +442,17 @@ function lineForm(i){
  openForm(i===undefined?'Новая строка':'Строка сметы',field('Работа или материал',`<input name="name" list="estWorks" value="${esc(l.name)}" required autocomplete="off"><datalist id="estWorks">${library.map(w=>`<option value="${esc(w.name)}"></option>`).join('')}</datalist>`)+
   `<div class="grid3 keep3">${field('Кол-во',`<input name="qty" inputmode="decimal" value="${ruNum(l.qty)}">`)}${field('Ед.',`<input name="unit" value="${esc(l.unit)}">`)}${field(cost?'Себест., €':'Цена, €',`<input name="price" inputmode="decimal" value="${ruNum(l.price)}">`)}</div>`+
   field('Цена',`<select name="pend"><option value="">Согласована</option><option value="1" ${i!==undefined&&isPending(l)?'selected':''}>Требует согласования, выделить красным</option></select>`)+
-  field('Кто видит строку',`<select name="own"><option value="">Заказчик, это его цена</option><option value="1" ${isOwn(l)?'selected':''}>Только я, это наш расход</option></select>`)+
-  field('Раздел, например «Кухня»',`<input name="section" list="estSections" value="${isOwn(l)?'':esc(l.section)}" autocomplete="off"><datalist id="estSections">${[...new Set(clientLines(c.lines).map(x=>x.section).filter(Boolean))].map(x=>`<option value="${esc(x)}"></option>`).join('')}</datalist>`)+
+  field('Кто видит строку',`<select name="own"><option value="">Заказчик, это его цена</option><option value="1" ${isOwn(l)?'selected':''}>Только я, это наш расход</option><option value="2" ${isLater(l)?'selected':''}>Заказчик, под итогом: «${LATER_SECTION}», в сумму не входит</option></select>`)+
+  field('Раздел, например «Кухня»',`<input name="section" list="estSections" value="${isOwn(l)||isLater(l)?'':esc(l.section)}" autocomplete="off"><datalist id="estSections">${[...new Set(clientLines(c.lines).map(x=>x.section).filter(Boolean))].map(x=>`<option value="${esc(x)}"></option>`).join('')}</datalist>`)+
   field('Заметка для себя, заказчик не увидит',`<input name="note" value="${esc(plainNote(l))}" autocomplete="off">`)+(i===undefined?'':'<button type="button" class="secondary" id="estLineDrop">Удалить строку</button>'),
   async v=>{
-   const has=x=>String(x??'').trim()!=='',next={section:v.own?COST_SECTION:v.section.trim(),name:v.name.trim(),unit:v.unit.trim(),qty:has(v.qty)?parseNum(v.qty):'',price:has(v.price)?parseNum(v.price):'',note:[v.pend?PENDING:'',v.note.trim()].filter(Boolean).join('. ')};
+   const has=x=>String(x??'').trim()!=='',next={section:v.own==='1'?COST_SECTION:v.own?LATER_SECTION:v.section.trim(),name:v.name.trim(),unit:v.unit.trim(),qty:has(v.qty)?parseNum(v.qty):'',price:has(v.price)?parseNum(v.price):'',note:[v.pend?PENDING:'',v.note.trim()].filter(Boolean).join('. ')};
    if(!next.name)return toast('Напишите, какая работа');
    if(await changeEst(e=>{i===undefined?e.lines.push(next):e.lines[i]=next}))closeModals();
   });
  const input=k=>entryBody.querySelector(`[name=${k}]`),whose=()=>{input('section').closest('label').hidden=!!input('own').value};
  input('own').addEventListener('change',whose);whose();
- input('name').addEventListener('change',()=>{const w=library.find(x=>x.name===input('name').value);if(!w)return;if(!input('unit').value)input('unit').value=w.unit;const price=cost||input('own').value?w.cost:w.sell;if(!input('price').value&&price)input('price').value=ruNum(price)});
+ input('name').addEventListener('change',()=>{const w=library.find(x=>x.name===input('name').value);if(!w)return;if(!input('unit').value)input('unit').value=w.unit;const price=cost||input('own').value==='1'?w.cost:w.sell;if(!input('price').value&&price)input('price').value=ruNum(price)});
  const drop=$('#estLineDrop');if(drop)drop.onclick=async()=>{if(confirm(`Удалить строку «${l.name}»?`)&&await changeEst(e=>{e.lines.splice(i,1)}))closeModals()};
 }
 function newEstimateForm(id,i){
@@ -485,6 +496,10 @@ const estimateActions={
  eststate:d=>changeEst(e=>{e.state=d.state}),
  estsetup:()=>{const {e}=currentEstimate();openForm('Настройки сметы',field('Название, его видит заказчик',`<input name="title" value="${esc(e.title||e.sub)}" required autocomplete="off">`)+basisFields(e.basis,num(e.markup))+field('Условия для заказчика: сроки, оплата',`<textarea name="terms" rows="3">${esc(e.terms)}</textarea>`)+field('Заметка для себя, заказчик не увидит',`<textarea name="note" rows="3">${esc(e.note)}</textarea>`),async v=>{const markup=readMarkup(v);if(markup!==null&&await changeEst(x=>{Object.assign(x,{title:v.title.trim(),basis:v.basis,markup,terms:v.terms.trim(),note:v.note.trim()})}))closeModals()})},
  estdrop:async()=>{const {e}=currentEstimate();if(confirm(`Удалить черновик «${e.title||e.sub}»?`)&&await changeEst(x=>{x.state='отменена'},`Удалён черновик «${e.title||e.sub}»`))go('estimates')},
+ estreopen:async d=>{
+  const c=currentEstimate(),e=c.approved.find(x=>x.id===d.est);if(!e)return;
+  if(confirm(`Вернуть смету «${e.title||e.sub}» в черновики?\nЕё работы уйдут из денег объекта, пока вы не утвердите снова. Готовность и цены, изменённые после утверждения, не сохранятся.`)&&await enqueue('reopenEstimate',{objectId:c.o.id,estimateId:e.id},`Смета «${e.title||e.sub}» возвращена в черновики`))go('estimates');
+ },
  estapprove:async()=>{
   const {o,e,total}=currentEstimate(),blank=clientLines(e.lines).filter(l=>lineSum(l)===null).length,marked=clientLines(e.lines).filter(l=>isMarked(l)&&lineSum(l)!==null).length;
   if(estPending(e.id))return toast('Смета ещё отправляется, нажмите через несколько секунд');
@@ -501,7 +516,7 @@ const HELP=[
  ['Объект',['«Объекты», выберите объект. Нажмите на работу, увидите её состав и расходы.','<b>Цена заказчику.</b> Нажмите на строку внутри работы, впишите количество и цену. Пока цены нет, в смете стоит «черновик» или «нет сметы», и прибыль не считается.','<b>Готовность.</b> «Журнал работ», «Что сделано»: нажмите на работу, впишите «Готово, %». Без него промежуточный отчёт считает работу за 0%.']],
  ['Журнал работ',['Заполняется сам. <b>По дням:</b> кто, где и что делал, из записей «Рабочий день».','<b>Что сделано:</b> готовность каждой работы в процентах. Нажмите на работу, чтобы отметить.']],
  ['Цены',['<b>Цены материалов</b> и <b>Расценки работ</b> в меню слева. Нажмите на строку, впишите новую цену, «Сохранить». Она сразу уйдёт в Google Таблицу.','Готовые сметы от этого не меняются, новая цена пойдёт в следующие.']],
- ['Сметы',['<b>Открытые</b> и <b>Закрытые</b> стоят на разных вкладках. Цвет полоски: жёлтый черновик, синий отправлена, зелёный утверждена, серый закрыта, красный сметы ещё нет.','<b>Требует согласования:</b> красным выделены строки без цены и цены, которые вы ещё не согласовали. Когда согласуете, нажмите на строку, впишите цену и в поле «Цена» выберите «Согласована».','<b>Новая смета:</b> кнопка в «Сметах» или в самом объекте. Выберите работу и добавляйте строки. Работа подсказывается из «Расценок», цена подставляется сама.','<b>Отправить заказчику:</b> откройте смету, «Для заказчика», затем «PDF / Печать». Ваших расходов и заметок там нет. Вознаграждение, например 30%, стоит отдельной строкой под итогом.','<b>Свои расходы в смете:</b> «+ Строка», в поле «Кто видит строку» выберите «Только я». Вверху сметы увидите, сколько вам останется.','<b>Утвердить</b> нажимайте, когда заказчик согласился. До этого смета в деньги объекта не входит, после этого появится в «Должны заказчики» и в прибыли.','<b>Новый объект:</b> «Объекты», кнопка «+ Новый объект».']],
+ ['Сметы',['<b>Открытые</b> и <b>Закрытые</b> стоят на разных вкладках. Цвет полоски: жёлтый черновик, синий отправлена, зелёный утверждена, серый закрыта, красный сметы ещё нет.','<b>Требует согласования:</b> красным выделены строки без цены и цены, которые вы ещё не согласовали. Когда согласуете, нажмите на строку, впишите цену и в поле «Цена» выберите «Согласована».','<b>Новая смета:</b> кнопка в «Сметах» или в самом объекте. Выберите работу и добавляйте строки. Работа подсказывается из «Расценок», цена подставляется сама.','<b>Отправить заказчику:</b> откройте смету, «Для заказчика», затем «PDF / Печать». Ваших расходов и заметок там нет. Вознаграждение, например 30%, стоит отдельной строкой под итогом.','<b>То, что ещё предстоит:</b> в строке, в поле «Кто видит строку», выберите «под итогом». Заказчик увидит её в блоке «Далее требуется», в сумму она не войдёт.','<b>Перечень работ:</b> напишите в названии двоеточие, например «Работа: резка, установка, покраска». В смете перечень встанет под названием.','<b>Свои расходы в смете:</b> «+ Строка», в поле «Кто видит строку» выберите «Только я». Вверху сметы увидите, сколько вам останется.','<b>Утвердить</b> нажимайте, когда заказчик согласился. До этого смета в деньги объекта не входит, после этого появится в «Должны заказчики» и в прибыли.','<b>Новый объект:</b> «Объекты», кнопка «+ Новый объект».']],
  ['Отчёты',['<b>Для меня:</b> расходы, прибыль и маржинальность. Заказчику не отправлять.','<b>Для заказчика:</b> работы, цены, готовность и оплаты, без ваших расходов.','<b>Промежуточный:</b> сколько сделано на сегодня. <b>Конечный:</b> все работы как готовые, для расчёта в конце.','В «Что включить» отметьте нужные работы. «PDF / Печать» сохранит отчёт, чтобы отправить.']],
  ['Если что-то не так',['<b>Нет интернета.</b> Вносите как обычно. Запись подождёт в телефоне и уйдёт сама, сверху будет «Ещё не в таблице».','<b>«Похоже, уже внесено».</b> ERP нашла такой же чек. Если это он, нажмите «Это повтор, удалить».','<b>Ошиблись в записи.</b> Удалить внесённое из ERP нельзя, исправьте строку в Google Таблице объекта.','<b>Цифры старые.</b> Нажмите «Обновить» справа вверху.']]
 ];
@@ -557,7 +572,10 @@ function reportsHtml(){
   (built?`${built.warnings.map(w=>`<div class="lg-note">${esc(w)}</div>`).join('')}${report.audience==='owner'?'<div class="lg-note">Внутренний отчёт: себестоимость и доли. Заказчику не отправлять.</div>':''}${built.html?`<p class="meta lg-swipe">Таблица шире экрана, двигайте её пальцем вбок. В PDF она помещается целиком.</p><div class="lg-paper-wrap"><div class="lg-paper">${built.html}</div></div>`:''}`:emptyText());
 }
 // Общая печать приложения: на экране отчётов печатаем отчёт, на экране сметы смету.
-window.ledgerPrint=()=>{if(page!=='reports'&&page!=='estimate')return false;$('#printDoc').innerHTML=(page==='estimate'?estimatePaper():buildReport()?.html)||'';return true};
+// Название файла PDF и строка вверху листа берутся из заголовка страницы.
+const pageTitle=document.title;window.addEventListener('afterprint',()=>{document.title=pageTitle});
+function printTitle(){const c=page==='estimate'&&currentEstimate();if(c)document.title=`Смета, ${c.title}`}
+window.ledgerPrint=()=>{if(page!=='reports'&&page!=='estimate')return false;printTitle();$('#printDoc').innerHTML=(page==='estimate'?estimatePaper():buildReport()?.html)||'';return true};
 
 /* ---------- внесение ---------- */
 let photo='',form=null;
@@ -647,7 +665,7 @@ const actions={
  price:d=>{const works=d.kind==='works',x=d.id?byId(state.library[d.kind],d.id):null;works?openLibraryWorkEditor(x):openMaterialEditor(x)},
  openjournal:()=>go('journal'),journal:d=>{journal.tab=d.tab;draw()},moredays:()=>{journal.days+=14;draw()},
  progress:d=>{objectId=d.id;openEntry('work',{objectId,work:details[objectId].works.find(w=>w.row===+d.row)})},
- print:()=>window.print(),...estimateActions,
+ print:()=>{printTitle();window.print()},...estimateActions,
  force:d=>decide(d.id,true),
  drop:d=>{const x=outbox.find(i=>i.id===d.id);if(x&&(x.state==='twin'||confirm(`Удалить запись, не внося в таблицу?\n${x.label}`)))decide(d.id,false)}
 };

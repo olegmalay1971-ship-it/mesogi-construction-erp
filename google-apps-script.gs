@@ -324,7 +324,7 @@ const LEDGER_ACTIONS = {
   ledgers: readLedgers_, ledger: readLedger_, people: readPeople_,
   addExpense: addExpense_, addDay: addDay_, addPayout: addPayout_, addIncome: addIncome_,
   addWork: addWork_, updateWork: updateWork_, setPaid: setPaid_,
-  saveEstimate: saveEstimate_, approveEstimate: approveEstimate_, addObject: addObject_
+  saveEstimate: saveEstimate_, approveEstimate: approveEstimate_, reopenEstimate: reopenEstimate_, addObject: addObject_
 };
 const LEDGER_READS = ['ledgers', 'ledger', 'people'];
 const SUMMARY_FIELDS = {
@@ -335,7 +335,8 @@ const SUMMARY_FIELDS = {
 };
 const WORK_FIELDS = { '№': 'no', 'Подобъект': 'sub', 'Работа': 'name', 'Ед.': 'unit', 'Кол-во': 'qty', 'Цена, €': 'price', 'Сумма, €': 'sum', 'Статус': 'status', 'Готово, %': 'done', 'Выполнено на, €': 'doneSum' };
 // Строки этого раздела видит только владелец: в сумму заказчику и в «Работы» они не идут.
-const COST_SECTION = 'Наши расходы', FEE_NAME = 'Вознаграждение за организацию работ';
+// «Далее требуется» заказчик видит под итогом, но в сумму и в «Работы» эти строки тоже не идут.
+const COST_SECTION = 'Наши расходы', LATER_SECTION = 'Далее требуется', FEE_NAME = 'Вознаграждение за организацию работ';
 const ESTIMATES_TAB = 'Сметы', ESTIMATE_LINES_TAB = 'Сметы, строки';
 const ESTIMATE_FIELDS = { 'ID': 'id', 'Подобъект': 'sub', 'Смета': 'title', 'Состояние': 'state', 'Цены в строках': 'basis', 'Наценка': 'markup', 'Заказчику, €': 'total', 'Условия для заказчика': 'terms', 'Примечание': 'note', 'Обновлено': 'updated' };
 const ESTIMATE_LINE_FIELDS = { 'ID сметы': 'id', 'Раздел': 'section', 'Работа': 'name', 'Ед.': 'unit', 'Кол-во': 'qty', 'Цена, €': 'price', 'Сумма, €': 'sum', 'Примечание': 'note' };
@@ -800,27 +801,42 @@ function saveEstimate_(entry) {
     id: e.id, section: l.section || '', name: String(l.name).trim(), unit: l.unit || '', qty: has(l.qty) ? number_(l.qty) : '', price: has(l.price) ? number_(l.price) : '',
     sum: r => '=IF(OR(' + qty + r + '="",' + price + r + '=""),"",' + qty + r + '*' + price + r + ')', note: l.note || ''
   })));
-  for (let end = old.length - 1; end >= 0;) {
-    let start = end;
-    while (start > 0 && old[start - 1] === old[start] - 1) start--;
-    table.sheet.deleteRows(old[start], end - start + 1);
-    end = start - 1;
-  }
+  dropRows_(table, old);
   const columnOf = key => letter_(table, key), range = key => "'" + ESTIMATE_LINES_TAB + "'!$" + columnOf(key) + ':$' + columnOf(key);
   const cells = {
     id: e.id, sub: sub, title: e.title || sub, state: e.state, basis: e.basis, markup: markup, terms: e.terms || '', note: e.note || '', updated: new Date().toISOString(),
-    total: r => '=SUMIFS(' + range('sum') + ',' + range('id') + ',' + letter_(heads, 'id') + r + ',' + range('section') + ',"<>' + COST_SECTION + '")*(1+' + letter_(heads, 'markup') + r + ')'
+    total: r => '=SUMIFS(' + range('sum') + ',' + range('id') + ',' + letter_(heads, 'id') + r + ',' + range('section') + ',"<>' + COST_SECTION + '",' + range('section') + ',"<>' + LATER_SECTION + '")*(1+' + letter_(heads, 'markup') + r + ')'
   };
   if (known) setCells_(heads, known.row, cells); else appendRow_(heads, cells);
   showDraft_(spreadsheet, sub);
   SpreadsheetApp.flush();
   return { ok: true, no: e.id };
 }
+// Номера строк по возрастанию; удаляем снизу, соседние вместе.
+function dropRows_(table, rows) {
+  for (let end = rows.length - 1; end >= 0;) {
+    let start = end;
+    while (start > 0 && rows[start - 1] === rows[start] - 1) start--;
+    table.sheet.deleteRows(rows[start], end - start + 1);
+    end = start - 1;
+  }
+}
+// Утверждённую смету можно вернуть в черновики: её строки уходят из «Работ», остальные работы не трогаем.
+function reopenEstimate_(entry) {
+  const spreadsheet = openObject_(entry.objectId), found = readEstimates_(spreadsheet).find(e => e.id === entry.estimateId);
+  if (!found) fail_('Смета не найдена, обновите объект');
+  if (found.state !== 'утверждена') return rememberEntry_(entry.id, { ok: true, no: found.id });
+  const table = table_(spreadsheet, 'Работы', Object.assign({ 'Откуда': 'source' }, WORK_FIELDS));
+  dropRows_(table, table.rows.filter(r => r.source === 'смета ' + found.id).map(r => r.row));
+  setCells_(table_(spreadsheet, ESTIMATES_TAB, ESTIMATE_FIELDS), found.row, { state: 'черновик', updated: new Date().toISOString() });
+  showDraft_(spreadsheet, found.sub);
+  return rememberEntry_(entry.id, { ok: true, no: found.id });
+}
 function approveEstimate_(entry) {
   const spreadsheet = openObject_(entry.objectId), found = readEstimates_(spreadsheet).find(e => e.id === entry.estimateId);
   if (!found) fail_('Смета не найдена, обновите объект');
   if (found.state === 'утверждена') return rememberEntry_(entry.id, { ok: true, no: found.id });
-  const lines = found.lines.filter(l => l.section !== COST_SECTION), priced = lines.filter(l => typeof l.sum === 'number');
+  const lines = found.lines.filter(l => l.section !== COST_SECTION && l.section !== LATER_SECTION), priced = lines.filter(l => typeof l.sum === 'number');
   if (!priced.length) fail_('В смете нет ни одной строки с ценой');
   requireSub_(spreadsheet, found.sub);
   const table = table_(spreadsheet, 'Работы', Object.assign({ 'Откуда': 'source' }, WORK_FIELDS)), mark = 'смета ' + found.id;
