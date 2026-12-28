@@ -92,7 +92,7 @@ async function sendAll(){
   item.busy=true;
   try{
    const data=await ask(item.action,{entry:item.entry});
-   if(data.ok){await dropEntry(item.id);outbox=outbox.filter(x=>x!==item);done++;touched.add(item.entry.objectId||'')}
+   if(data.ok){keepMark(item,data);await dropEntry(item.id);outbox=outbox.filter(x=>x!==item);done++;touched.add(item.entry.objectId||'')}
    else{delete item.busy;item.state=data.duplicates?'twin':'bad';item.twins=data.duplicates;item.error=data.error;await saveEntry(item)}
    problem='';
   }catch(e){console.warn('Ledger entry not sent',e);item.failed=true;problem=problemOf(e)}
@@ -131,7 +131,7 @@ function draw(){
  $('#estimateView').classList.toggle('hidden',!estimates);view.classList.toggle('hidden',estimates);
  $$('[data-page]').forEach(a=>a.classList.toggle('active',a.dataset.page===page||(page==='object'||page==='sub')&&a.dataset.page==='objects'||['estimate','oldestimate'].includes(page)&&a.dataset.page==='estimates'||page==='drill'&&a.dataset.page===(drill.objectId?'objects':drill.key==='wages'?'people':'home')));
  if(estimates)return;
- const field=['expenseSearch','priceSearch'].find(id=>document.activeElement?.id===id),typing=field?document.activeElement.selectionStart:null;
+ const field=['expenseSearch','priceSearch','urgentWhy'].find(id=>document.activeElement?.id===id),typing=field?document.activeElement.selectionStart:null;
  view.innerHTML=notice()+outboxHtml()+({home:homeHtml,objects:objectsHtml,object:objectHtml,people:peopleHtml,reports:reportsHtml,drill:drillHtml,sub:subHtml,help:helpHtml,journal:journalHtml,estimates:estimatesHtml,estimate:estimateHtml,materials:()=>pricesHtml('materials'),works:()=>pricesHtml('works')}[page])();
  if(field){const input=$('#'+field);input?.focus();input?.setSelectionRange(typing,typing)}
 }
@@ -166,8 +166,120 @@ const emptyText=()=>`<div class="empty"><b>${loading?'Загружаю из Goog
 function homeHtml(){
  const list=active(),sum=label=>list.reduce((s,o)=>s+tile(o,label),0),owed=(people?.owed||[]).reduce((s,r)=>s+num(r.owed),0);
  const actions=[['expense','Чек'],['day','Рабочий день'],['payout','Выплата'],['income','Приход денег']];
- return head('Главная',overview)+`<h2 class="lg-title">Что внести</h2><div class="lg-quick">${actions.map(([k,t])=>`<button class="primary" data-do="add" data-kind="${k}">+ ${t}</button>`).join('')}</div>`+planHtml()+
+ return head('Главная',overview)+urgentHtml()+`<h2 class="lg-title">Что внести</h2><div class="lg-quick">${actions.map(([k,t])=>`<button class="primary" data-do="add" data-kind="${k}">+ ${t}</button>`).join('')}</div>`+planHtml()+
   (overview?'<h2 class="lg-title">Деньги сейчас. Нажмите на цифру, чтобы увидеть, из чего она</h2>'+tiles([['Вложено ваших денег',cash(sum('Вложено')),'invested','потрачено больше, чем получено'],['Должны заказчики',cash(sum('Должен заказчик')+sum('Заказчик вернёт')),'due','по утверждённым сметам и покупкам'],['Не оплачено поставщикам',cash(sum('Не оплачено поставщикам')),'unpaid','материалы и подрядчики'],['К выплате рабочим',people?cash(owed):'…','wages',people?`за дни с ${dateText(people.since)}`:'']])+'<h2 class="lg-title">Объекты</h2>'+list.map(objectCard).join(''):emptyText());
+}
+/* ---------- срочное ---------- */
+// Работы лежат в «Работах» объектов, закупки и личные дела на вкладке «Срочное» общего учёта: заказчик их не видит. Отметка видна сразу, в таблицу уходит как любая запись.
+const urgent={tab:'works',open:'',picking:false,date:'',why:''},UNDO_KEY='mesogi-urgent-undo',READY='сделано',ERRAND='дело';
+const URGENT_TEXT={
+ works:{tab:'Работы',done:'Выполнено',not:'Не выполнено',late:'Не сделано в срок',ready:'Сделано сегодня',why:'Почему не сделано (можно не писать)',add:'Срочная работа',none:'Срочных работ нет.'},
+ buys:{tab:'Закупки',done:'Куплено',not:'Не куплено',late:'Не куплено в срок',ready:'Куплено сегодня',why:'Почему не куплено (можно не писать)',add:'Срочная закупка',none:'Срочных закупок нет.'},
+};
+const taskName=name=>String(name||'').replace(/^ЗАДАНИЕ[^:]{0,20}:\s*/,'').replace(/^./,c=>c.toUpperCase());
+const isFinished=x=>x.kind==='works'?x.status==='Выполнено':x.state===READY;
+function applyMark(row,entry){
+ const works=row.kind==='works';
+ if(entry.act==='done')Object.assign(row,works?{status:'Выполнено',done:1}:{state:READY},{end:entry.today});
+ if(entry.act==='undo')Object.assign(row,works?{status:entry.status,done:entry.done}:{state:'открыто'},{end:''});
+ if(entry.act==='move')Object.assign(row,{due:entry.due,moves:num(row.moves)+1},entry.why?{why:entry.why}:{});
+ if(entry.act==='drop')row.due='';
+}
+const markOf=(x,entry)=>x.kind==='works'?entry.objectId===x.objectId&&String(entry.no)===String(x.no)&&entry.was===x.name:entry.buyId===x.id;
+const markable=item=>['markWork','markBuy'].includes(item.action);
+const urgentItems=()=>(people?.buys||[]).map(b=>Object.assign(b,{kind:b.type===ERRAND?'errands':'buys',objectId:objects().find(o=>o.title===b.object)?.id||''}));
+const urgentRaw=tab=>tab==='buys'?urgentItems().filter(b=>b.kind==='buys'):[...objects().flatMap(o=>(o.urgent||[]).map(w=>Object.assign(w,{kind:'works',objectId:o.id,object:o.title}))),...urgentItems().filter(b=>b.kind==='errands')];
+function urgentRows(tab){
+ return urgentRaw(tab).map(raw=>{
+  const row={...raw,key:raw.kind==='works'?`${raw.objectId}:${raw.no}`:raw.id};
+  outbox.filter(i=>i.state==='wait'&&markable(i)&&markOf(row,i.entry)).forEach(i=>applyMark(row,i.entry));
+  if(row.kind==='buys'&&outbox.some(i=>i.state!=='bad'&&i.action==='addExpense'&&i.entry.buyId===row.id))row.receipt=row.receipt||'отправляется';
+  return row;
+ }).filter(x=>/^\d{4}-\d{2}-\d{2}$/.test(x.due)).sort((a,b)=>a.due.localeCompare(b.due));
+}
+// Запись ушла, а свежие данные ещё не пришли: переносим отметку в загруженную копию, иначе строка на миг вернётся.
+function keepMark(item,data){
+ if(markable(item)){const row=[...urgentRaw('works'),...urgentItems()].find(x=>markOf(x,item.entry));if(row)applyMark(row,item.entry)}
+ if(item.action==='addExpense'&&item.entry.buyId){const row=urgentRaw('buys').find(x=>x.id===item.entry.buyId);if(row)row.receipt=data.no||'внесён'}
+}
+const shortDay=iso=>`${iso.slice(8)}.${iso.slice(5,7)}${iso.slice(0,4)===today().slice(0,4)?'':'.'+iso.slice(0,4)}`;
+const nearDay=iso=>({[dayShift(today(),-1)]:'вчера',[today()]:'сегодня',[dayShift(today(),1)]:'завтра'})[iso];
+const upper=s=>s.replace(/^./,c=>c.toUpperCase());
+const times=n=>`${n} раз${n%10>1&&n%10<5&&(n%100<10||n%100>20)?'а':''}`;
+function urgentHtml(){
+ if(!overview?.objects.some(o=>o.urgent)||!people?.buys)return '';
+ const lists={works:urgentRows('works'),buys:urgentRows('buys')},t=URGENT_TEXT[urgent.tab],all=lists[urgent.tab],now=today();
+ const open=all.filter(x=>!isFinished(x)),late=open.filter(x=>x.due<now),ready=all.filter(x=>isFinished(x)&&x.end===now),days=[...new Set(open.filter(x=>x.due>=now).map(x=>x.due))];
+ const day=(title,rows)=>`<p class="lg-plan-day">${title}</p>${rows.map(x=>urgentRow(x,t)).join('')}`;
+ return `<h2 class="lg-title">Срочное</h2><div class="lg-tabs">${Object.entries(URGENT_TEXT).map(([k,v])=>`<button class="${urgent.tab===k?'active':''}" data-do="urgenttab" data-tab="${k}">${v.tab} · ${lists[k].filter(x=>!isFinished(x)).length}</button>`).join('')}</div><section class="lg-card lg-urgent">`+
+  (late.length?day(t.late,late):'')+days.map(d=>day(`${nearDay(d)?upper(nearDay(d))+', ':''}${shortDay(d)}, ${weekday(d)}`,open.filter(x=>x.due===d))).join('')+(open.length?'':`<p class="meta">${t.none}</p>`)+
+  (ready.length?`<p class="lg-plan-day">${t.ready}: ${ready.length}</p>${ready.map(readyRow).join('')}`:'')+
+  `<button class="secondary lg-wide" data-do="urgentadd">+ ${t.add}</button></section>`;
+}
+const urgentTitle=x=>x.kind==='works'?taskName(x.name):[x.what,x.qty].filter(filled).join(', ');
+const urgentPlace=x=>[x.object,x.sub,...(x.kind==='works'?[x.who&&(x.who==='Олег'?'делаете вы':`делает ${x.who}`)]:[num(x.approx)?`примерно ${cash(x.approx)}`:'',x.note])].filter(Boolean).join(' · ');
+function urgentRow(x,t){
+ const late=x.due<today(),button=(act,text,main)=>`<button class="${main?'primary':'secondary'}" data-do="${act}" data-key="${esc(x.key)}">${text}</button>`;
+ return `<div class="lg-ur ${late?'lg-late':''}"><div><b>${esc(urgentTitle(x))}</b><small>${esc(urgentPlace(x))}</small>${late?`<em>Срок был ${nearDay(x.due)?nearDay(x.due)+', ':''}${shortDay(x.due)}</em>`:''}${num(x.moves)?`<em>Переносили ${times(x.moves)}${x.why?`: ${esc(x.why)}`:''}</em>`:''}</div>`+
+  (urgent.open===x.key?`<div class="lg-move"><b>На какой день перенести?</b><div class="lg-two"><button class="secondary" data-do="urgentmove" data-days="1">Завтра</button><button class="secondary" data-do="urgentmove" data-days="2">Послезавтра</button></div>${urgent.picking?`<div class="lg-two"><input id="urgentDate" type="date" min="${today()}" value="${urgent.date}" aria-label="Новый срок"><button class="primary" data-do="urgentmove">Перенести</button></div>`:'<button class="secondary lg-wide" data-do="urgentpick">Другая дата</button>'}<input id="urgentWhy" value="${esc(urgent.why)}" placeholder="${t.why}" autocomplete="off"><div class="lg-two">${button('urgentdrop','Убрать из срочного')}${button('urgentnot','Закрыть')}</div></div>`
+   :`<div class="lg-two">${button('urgentdone',t.done,true)}${button('urgentnot',t.not)}</div>`)+'</div>';
+}
+function readyRow(x){
+ const back=`<button class="secondary" data-do="urgentundo" data-key="${esc(x.key)}">Вернуть</button>`,buy=x.kind==='buys';
+ return `<div class="lg-ur lg-ready"><div>✓ ${esc(urgentTitle(x))}${buy?`<small>${esc(urgentPlace(x))} · ${x.receipt?`чек ${esc(x.receipt)}`:'чек ещё не внесён'}</small>`:''}</div>${buy&&!x.receipt?`<div class="lg-two"><button class="primary" data-do="urgentreceipt" data-key="${esc(x.key)}">+ Внести чек</button>${back}</div>`:back}</div>`;
+}
+const urgentUndo=()=>{try{return JSON.parse(localStorage.getItem(UNDO_KEY))||{}}catch(e){return {}}};
+const findUrgent=key=>urgentRows(urgent.tab).find(x=>x.key===key);
+function closeMove(){Object.assign(urgent,{open:'',picking:false,date:'',why:''})}
+function mark(x,act,more,label){
+ closeMove();
+ const works=x.kind==='works',title=urgentTitle(x);
+ return enqueue(works?'markWork':'markBuy',{...(works?{objectId:x.objectId,no:x.no,was:x.name}:{buyId:x.id}),act,...more},`${label}: ${title}`);
+}
+const urgentActions={
+ urgenttab:d=>{urgent.tab=d.tab;closeMove();draw()},
+ urgentdone:d=>{const x=findUrgent(d.key);if(x.kind==='works')localStorage.setItem(UNDO_KEY,JSON.stringify({...urgentUndo(),[x.key]:{status:x.status,done:x.done}}));mark(x,'done',{today:today()},URGENT_TEXT[urgent.tab].done)},
+ urgentundo:d=>{const x=findUrgent(d.key);mark(x,'undo',x.kind==='works'?{status:'В работе',done:'',...urgentUndo()[x.key]}:{},'Возвращено в срочное')},
+ urgentnot:d=>{const same=urgent.open===d.key;closeMove();if(!same)urgent.open=d.key;draw()},
+ urgentpick:()=>{urgent.picking=true;urgent.date=dayShift(today(),3);draw()},
+ urgentmove:d=>{const due=d.days?dayShift(today(),+d.days):urgent.date;if(!(due>=today()))return toast('Выберите день не раньше сегодняшнего');mark(findUrgent(urgent.open),'move',{due,why:urgent.why.trim()},`Перенесено на ${shortDay(due)}`)},
+ urgentdrop:d=>{const x=findUrgent(d.key);if(confirm(x.kind==='works'?`Убрать из срочного: ${urgentTitle(x)}?\nСама работа останется в объекте.`:`Убрать совсем: ${urgentTitle(x)}?`))mark(x,'drop',{},'Убрано из срочного')},
+ urgentreceipt:d=>{const x=findUrgent(d.key);openEntry('expense',{objectId:x.objectId,sub:x.sub,what:urgentTitle(x),buyId:x.id})},
+ urgentadd:()=>urgent.tab==='works'?urgentWorkForm():urgentBuyForm(),
+};
+const placeFields=()=>{const list=active().filter(o=>!o.problem),last=localStorage.getItem('mesogi-last-object');return field('Объект',`<select name="objectId">${list.map(o=>`<option value="${esc(o.id)}" ${o.id===last?'selected':''}>${esc(o.title)}</option>`).join('')}</select>`)};
+const subPick='<label id="subField">Подобъект<select name="sub" required></select></label>';
+const dueField=label=>field(label,`<input name="due" type="date" min="${today()}" value="${dayShift(today(),1)}" required>`);
+function urgentWorkForm(){
+ const NEW='#new',OWN='#own',workers=Object.keys(people?.rates||{});
+ openForm('Срочная работа',placeFields()+field('Работа','<select name="work"></select>')+`<label id="urgentName">Что сделать<input name="name" autocomplete="off"></label>`+subPick+`<div class="grid2 keep2">${dueField('Сделать до')}${`<label id="urgentWho">Кто делает<input name="who" list="whoHints" autocomplete="off"><datalist id="whoHints">${['Олег',...workers].map(w=>`<option value="${esc(w)}"></option>`).join('')}</datalist></label>`}</div>`,
+  async v=>{
+   const o=byObject(v.objectId),who=(v.who||'').trim();localStorage.setItem('mesogi-last-object',o.id);
+   if(v.work===OWN){if(!v.name.trim())return toast('Напишите, что сделать');if(await enqueue('addBuy',{type:ERRAND,objectId:o.id,sub:'',what:v.name.trim(),due:v.due},`Дело до ${shortDay(v.due)}: ${v.name.trim()}`))closeModals();return}
+   if(v.work===NEW){if(!v.name.trim())return toast('Напишите, что сделать');if(await enqueue('addWork',{objectId:o.id,sub:v.sub,name:v.name.trim(),status:'Не начато',due:v.due,who},`Срочная работа до ${shortDay(v.due)}: ${v.name.trim()}`))closeModals();return}
+   const w=details[o.id].works.find(x=>x.row===+v.work);
+   if(await enqueue('markWork',{objectId:o.id,no:w.no,was:w.name,act:'set',due:v.due,...(who?{who}:{})},`Срочная работа до ${shortDay(v.due)}: ${taskName(w.name)}`))closeModals();
+  },'Добавить');
+ const mine=form,object=entryBody.querySelector('[name=objectId]'),work=entryBody.querySelector('[name=work]'),sub=entryBody.querySelector('[name=sub]'),name=$('#urgentName');
+ const toggle=()=>{const fresh=work.value===NEW,own=work.value===OWN;name.hidden=!fresh&&!own;name.querySelector('input').required=fresh||own;$('#subField').hidden=sub.disabled=!fresh;$('#urgentWho').hidden=own};
+ const fill=()=>{
+  const o=byObject(object.value),shut=o.subs.filter(s=>s.status==='закрыто').map(s=>s.name),was=work.value,due=new Set((o.urgent||[]).map(u=>String(u.no)));
+  const left=(details[object.value]?.works||[]).filter(w=>!['Выполнено','Отменено'].includes(w.status)&&!shut.includes(w.sub)&&!due.has(String(w.no))),isTask=w=>taskName(w.name)!==upper(String(w.name));
+  const group=(title,rows)=>rows.length?`<optgroup label="${esc(title)}">${rows.map(w=>`<option value="${w.row}">${esc(taskName(w.name))}</option>`).join('')}</optgroup>`:'';
+  work.innerHTML=`<option value="${NEW}">+ Новая работа в объект</option><option value="${OWN}">+ Моё дело, заказчик не увидит</option>`+group('Задания',left.filter(isTask))+[...new Set(left.filter(w=>!isTask(w)).map(w=>w.sub))].map(s=>group(s,left.filter(w=>w.sub===s&&!isTask(w)))).join('');
+  if([...work.options].some(x=>x.value===was))work.value=was;
+  toggle();
+ };
+ const load=async()=>{fillSubs();fill();await openObject(object.value);if(form===mine)fill()};
+ object.addEventListener('change',load);work.addEventListener('change',toggle);load();
+}
+function urgentBuyForm(){
+ openForm('Срочная закупка',field('Что купить','<input name="what" required autocomplete="off">')+`<div class="grid2 keep2">${field('Количество','<input name="qty" autocomplete="off" placeholder="например, 17 шт">')}${field('Примерно, €','<input name="approx" inputmode="decimal" autocomplete="off">')}</div>`+dueField('Купить до')+placeFields()+subPick+field('Заметка','<input name="note" autocomplete="off" placeholder="магазин, модель">')+'<p class="meta">В расходы закупка не идёт. Деньги появятся, когда внесёте чек.</p>',
+  async v=>{
+   const o=byObject(v.objectId),what=v.what.trim();if(!what)return toast('Напишите, что купить');localStorage.setItem('mesogi-last-object',o.id);
+   if(await enqueue('addBuy',{objectId:o.id,sub:v.sub,what,qty:v.qty.trim(),approx:round2(parseNum(v.approx)),note:v.note.trim(),due:v.due},`Срочная закупка до ${shortDay(v.due)}: ${what}`))closeModals();
+  },'Добавить');
+ fillSubs();
 }
 /* ---------- план на завтра ---------- */
 const dayShift=(iso,n)=>{const d=new Date(iso+'T12:00');d.setDate(d.getDate()+n);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
@@ -590,6 +702,7 @@ const estimateActions={
 
 /* ---------- инструкция ---------- */
 const HELP=[
+ ['Срочное',['Первый блок на «Главной»: <b>работы</b> и <b>закупки</b> со сроком. Просроченное стоит сверху красным.','<b>Сделали или купили.</b> Нажмите «Выполнено» или «Куплено». До конца дня отметку можно вернуть.','<b>Не успели.</b> Нажмите «Не выполнено» или «Не куплено» и выберите новый день. ERP считает, сколько раз переносили.','<b>Чек.</b> После «Куплено» нажмите «+ Внести чек»: объект и название уже заполнены. Без чека закупка в расходы не идёт.','<b>Добавить.</b> «+ Срочная работа»: выберите работу из списка объекта или напишите новую. Для своих дел, например «взять дрель», выберите «Моё дело»: в работы объекта и в отчёт заказчику оно не попадёт.']],
  ['Каждый день',['<b>Купили что-то.</b> Кнопка «+ Чек» внизу. Сфотографируйте чек, впишите сумму и магазин, выберите объект и работу. Нажмите «Внести».','<b>Рабочий отработал день.</b> Главная, «+ Рабочий день». Выберите рабочего, часы и работу. Ставка подставится сама.','<b>План на завтра.</b> Главная, «+ Запланировать день». В расходы он не идёт. Вечером нажмите «Отработан», и день запишется. «Изменить», если часы другие, «Не вышел», если рабочего не было.','<b>Отдали деньги рабочему.</b> Главная, «+ Выплата».','<b>Заказчик заплатил.</b> Главная, «+ Приход денег».']],
  ['Посмотреть деньги',['На «Главной» четыре цифры. Нажмите на любую, откроется список, из чего она сложилась. Нажмите на строку списка, откроется сама работа: чеки, дни рабочих и оплаты.','<b>Вложено ваших денег:</b> работы, где вы потратили больше, чем получили.','<b>Должны заказчики:</b> утверждённая смета минус оплаты, плюс покупки за заказчика.','<b>Не оплачено поставщикам:</b> счета, которые ещё не закрыты. Оплатили, нажмите «Оплачено».','<b>К выплате рабочим:</b> кому сколько и за какие дни.']],
  ['Объект',['«Объекты», выберите объект. Нажмите на работу, увидите её состав и расходы.','<b>Цена заказчику.</b> Нажмите на строку внутри работы, впишите количество и цену. Пока цены нет, в смете стоит «черновик» или «нет сметы», и прибыль не считается.','<b>Готовность.</b> «Журнал работ», «Что сделано»: нажмите на работу, впишите «Готово, %». Без него промежуточный отчёт считает работу за 0%.']],
@@ -693,6 +806,7 @@ function openEntry(kind,preset={}){
  if(preset.plan)entryBody.querySelector('[name=date]').value=dayShift(today(),1);
  if(preset.planned){const p=preset.planned,hours=entryBody.querySelector('[name=hours]');if(![...hours.options].some(x=>+x.value===num(p.hours)))hours.add(new Option(qtyText(p.hours),p.hours));hours.value=String(p.hours);entryBody.querySelector('[name=date]').value=p.date;entryBody.querySelector('[name=what]').value=p.what}
  if(preset.worker)entryBody.querySelector('[name=worker]').value=preset.worker;
+ if(preset.what)entryBody.querySelector('[name=what]').value=preset.what;
  if(preset.sum)entryBody.querySelector('[name=sum]').value=String(preset.sum).replace('.',',');
  fillSubs();markPlan();closeModals();modal.classList.add('open');modal.scrollTop=0;
  if(form.objectId&&entryBody.querySelector('[name=objectId]'))recallObject(form.objectId);
@@ -735,7 +849,7 @@ async function submitEntry(){
  const o=v.objectId&&byObject(v.objectId),place=[o?.title,v.sub==='#client'?'за заказчика':v.sub].filter(Boolean).join(', ');let action,entry,label;
  if(kind==='expense'){
   const where=v.objectId===TOOL?TOOL:v.sub==='#client'?'clientBuy':'expense';
-  action='addExpense';entry={place:where,objectId:where===TOOL?'':v.objectId,sub:where==='expense'?v.sub:'',date:v.date,sum,supplier:v.supplier,what:v.what,type:v.type,payer:v.payer,paid:v.paid==='да',receipt:v.receipt,photo};
+  action='addExpense';entry={place:where,objectId:where===TOOL?'':v.objectId,sub:where==='expense'?v.sub:'',date:v.date,sum,supplier:v.supplier,what:v.what,type:v.type,payer:v.payer,paid:v.paid==='да',receipt:v.receipt,photo};if(form.buyId)entry.buyId=form.buyId;
   label=`Чек ${v.supplier}, ${money(sum)}, ${where===TOOL?'мелкий инструмент':place}`;
  }else if(kind==='day'){const plan=v.date>today();action=plan?'addPlan':'addDay';entry={worker:v.worker,date:v.date,hours:+v.hours,objectId:v.objectId,sub:v.sub,what:v.what};if(form.planned)entry.planId=form.planned.id;label=`${plan?'План':'День'} ${v.worker}, ${dateText(v.date)}, ${v.hours} ч, ${place}`}
  else if(kind==='payout'){action='addPayout';entry={worker:v.worker,sum,date:v.date,period:v.period,signed:!!v.signed};label=`Выплата ${v.worker}, ${money(sum)}`}
@@ -755,7 +869,7 @@ async function submitEntry(){
 }
 $('#entryForm').onsubmit=e=>{e.preventDefault();const b=$('#entrySubmit');if(b.disabled)return;b.disabled=true;submitEntry().finally(()=>{b.disabled=false})};
 entryBody.addEventListener('change',async e=>{
- if(e.target.name==='objectId'){fillSubs();return recallObject(e.target.value)}
+ if(e.target.name==='objectId'){if(!$('#subField'))return;fillSubs();return recallObject(e.target.value)}
  if(e.target.name==='date')return markPlan();
  if(e.target.id!=='entryPhoto'||!e.target.files[0])return;
  const button=$('#entrySubmit');button.disabled=true;
@@ -778,12 +892,12 @@ const actions={
  price:d=>{const works=d.kind==='works',x=d.id?byId(state.library[d.kind],d.id):null;works?openLibraryWorkEditor(x):openMaterialEditor(x)},
  openjournal:()=>go('journal'),journal:d=>{journal.tab=d.tab;draw()},moredays:()=>{journal.days+=14;draw()},
  progress:d=>{objectId=d.id;openEntry('work',{objectId,work:details[objectId].works.find(w=>w.row===+d.row)})},
- ...estimateActions,...pdfActions,...planActions,
+ ...estimateActions,...pdfActions,...planActions,...urgentActions,
  force:d=>decide(d.id,true),
  drop:d=>{const x=outbox.find(i=>i.id===d.id);if(x&&(x.state==='twin'||confirm(`Удалить запись, не внося в таблицу?\n${x.label}`)))decide(d.id,false)}
 };
 view.addEventListener('click',e=>{const b=e.target.closest('[data-do]');if(b&&!b.disabled)actions[b.dataset.do](b.dataset)});
-view.addEventListener('input',e=>{if(e.target.id==='expenseSearch'){expenseSearch=e.target.value;draw()}if(e.target.id==='priceSearch'){priceSearch=e.target.value;draw()}});
+view.addEventListener('input',e=>{if(e.target.id==='expenseSearch'){expenseSearch=e.target.value;draw()}if(e.target.id==='priceSearch'){priceSearch=e.target.value;draw()}if(e.target.id==='urgentWhy')urgent.why=e.target.value;if(e.target.id==='urgentDate')urgent.date=e.target.value});
 view.addEventListener('change',e=>{
  if(e.target.id==='journalObject'){journal.objectId=e.target.value;journal.days=14;draw();loadJournal()}
  if(e.target.id==='estObject'){est.objectId=e.target.value;draw();loadEstimates()}
