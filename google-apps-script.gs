@@ -15,7 +15,11 @@ const ESTIMATE_LINES_SHEET = 'Строки смет';
 
 // Записи идут по одной: два телефона, вышедшие в сеть вместе, не затрут строки друг друга.
 function doGet(e) { return handle_(e, handleGet_); }
-function doPost(e) { return handle_(e, handlePost_); }
+// Чтение учёта идёт без очереди: иначе экраны ждут друг друга и чужую запись.
+function doPost(e) {
+  const request = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+  return LEDGER_READS.indexOf(request.action) >= 0 ? handlePost_(e) : handle_(e, handlePost_);
+}
 function handle_(e, handler) {
   const lock = LockService.getScriptLock();
   lock.waitLock(25000);
@@ -374,8 +378,19 @@ function knownEntry_(id) {
 }
 function rememberEntry_(id, result) {
   SpreadsheetApp.flush();
-  PropertiesService.getScriptProperties().setProperty('LEDGER_' + id, JSON.stringify(result));
+  const store = PropertiesService.getScriptProperties();
+  forgetOldEntries_(store);
+  store.setProperty('LEDGER_' + id, JSON.stringify(Object.assign({ at: Date.now() }, result)));
   return result;
+}
+// Место под свойства скрипта ограничено. Помним последние записи, самые старые убираем понемногу, чтобы запись не затягивалась.
+const ENTRIES_KEPT = 1500, ENTRIES_DROPPED_AT_ONCE = 10;
+function forgetOldEntries_(store) {
+  const all = store.getProperties(), keys = Object.keys(all).filter(k => k.indexOf('LEDGER_') === 0);
+  if (keys.length < ENTRIES_KEPT) return;
+  const age = k => { try { return Number(JSON.parse(all[k]).at) || 0; } catch (e) { return 0; } };
+  keys.map(k => ({ key: k, at: age(k) })).sort((a, b) => a.at - b.at)
+    .slice(0, Math.min(ENTRIES_DROPPED_AT_ONCE, keys.length - ENTRIES_KEPT + 1)).forEach(old => store.deleteProperty(old.key));
 }
 
 function ledgersFolder_() {
@@ -387,7 +402,17 @@ function ledgersFolder_() {
   if (found.hasNext()) fail_('Папок «' + LEDGERS_FOLDER_NAME + '» несколько, задайте LEDGERS_FOLDER_ID');
   return folder;
 }
-function ledgerFiles_() {
+// Список таблиц папки помним 10 минут: Диск перечисляет её дольше, чем открывается сама таблица.
+const FILES_CACHE_SECONDS = 600;
+function filesCacheKey_() { return 'ledger-files:' + (PropertiesService.getScriptProperties().getProperty('LEDGERS_FOLDER_ID') || LEDGERS_FOLDER_NAME); }
+function ledgerFiles_(fresh) {
+  const cache = CacheService.getScriptCache(), key = filesCacheKey_(), saved = fresh ? null : cache.get(key);
+  if (saved) return JSON.parse(saved);
+  const files = listLedgerFiles_();
+  cache.put(key, JSON.stringify(files), FILES_CACHE_SECONDS);
+  return files;
+}
+function listLedgerFiles_() {
   const files = [], list = ledgersFolder_().getFilesByType(MimeType.GOOGLE_SHEETS);
   while (list.hasNext()) {
     const file = list.next(), title = file.getName();
@@ -395,21 +420,26 @@ function ledgerFiles_() {
   }
   return files.sort((a, b) => a.title.localeCompare(b.title));
 }
-function objectFiles_() { return ledgerFiles_().filter(f => f.title !== GENERAL_TITLE && f.title !== STORE_TITLE); }
+function objectFiles_(fresh) { return ledgerFiles_(fresh).filter(f => f.title !== GENERAL_TITLE && f.title !== STORE_TITLE); }
 function openTitled_(title) {
-  const file = ledgerFiles_().find(f => f.title === title);
+  const same = f => f.title === title, file = ledgerFiles_().find(same) || ledgerFiles_(true).find(same);
   if (!file) fail_('В папке учёта нет таблицы «' + title + '»');
   return SpreadsheetApp.openById(file.id);
 }
 // Открываем только таблицы из папки учёта, чужой ID не примем.
 function openObject_(id) {
-  const file = objectFiles_().find(f => f.id === String(id));
+  const same = f => f.id === String(id), file = objectFiles_().find(same) || objectFiles_(true).find(same);
   if (!file) fail_('Объект не найден в папке учёта');
   return SpreadsheetApp.openById(file.id);
 }
 
+// Одни и те же дни повторяются сотнями, а каждый вызов Utilities идёт к Google отдельно.
+const isoDays_ = {};
 function isoDate_(value, zone) {
-  if (value instanceof Date) return Utilities.formatDate(value, zone, 'yyyy-MM-dd');
+  if (value instanceof Date) {
+    const key = value.getTime() + zone;
+    return isoDays_[key] || (isoDays_[key] = Utilities.formatDate(value, zone, 'yyyy-MM-dd'));
+  }
   return String(value || '');
 }
 // В таблицы дата пишется числом, иначе ложится текстом и выпадает из формул.
@@ -917,7 +947,7 @@ function approveEstimate_(entry) {
 function addObject_(entry) {
   const title = String(entry.title || '').trim(), sub = String(entry.sub || '').trim() || title;
   if (title.length < 2 || title.length > 60 || /^[=+@'-]/.test(title)) fail_('Проверьте название объекта');
-  if (ledgerFiles_().some(f => f.title.toLowerCase() === (LEDGER_PREFIX + title).toLowerCase())) fail_('Объект «' + title + '» уже есть');
+  if (ledgerFiles_(true).some(f => f.title.toLowerCase() === (LEDGER_PREFIX + title).toLowerCase())) fail_('Объект «' + title + '» уже есть');
   const spreadsheet = SpreadsheetApp.create(LEDGER_PREFIX + title), first = spreadsheet.getSheets()[0];
   // Как у остальных таблиц: в русской раскладке Google не понимает запятые в формулах.
   spreadsheet.setSpreadsheetLocale('en_GB');
@@ -957,13 +987,14 @@ function addObject_(entry) {
   SpreadsheetApp.flush();
   // В папку учёта только готовая таблица: недоделанную ERP не увидит.
   DriveApp.getFileById(spreadsheet.getId()).moveTo(ledgersFolder_());
+  CacheService.getScriptCache().remove(filesCacheKey_());
   return rememberEntry_(entry.id, { ok: true, no: '', objectId: spreadsheet.getId() });
 }
 
 // Запустите один раз из редактора после обновления: Google спросит доступ к Диску, в журнале появится список найденных таблиц.
 function checkLedgers() {
   // Google выбирает права по тексту кода. Эта строка нужна, чтобы он дал право сохранять фото чеков: DriveApp.createFile(blob)
-  const files = ledgerFiles_();
+  const files = ledgerFiles_(true);
   console.log('Папка: ' + ledgersFolder_().getName() + '. Таблицы: ' + files.map(f => f.title).join(', '));
   return files.length;
 }
