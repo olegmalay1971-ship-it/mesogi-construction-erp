@@ -65,7 +65,7 @@ async function refresh(){
  await loadOverview();
  if(problem)return;
  await loadPeople();
- if(page==='journal'){for(const o of journalObjects())await loadObject(o.id);return}
+ if(page==='journal'||page==='flow'){for(const o of journalObjects())await loadObject(o.id);return}
  if(page==='estimates'){for(const o of estObjects())await loadObject(o.id);return}
  if(page==='estimate')return;
  if(page==='drill'){if(drill.key==='unpaid')for(const o of drillObjects())await loadObject(o.id);return}
@@ -115,7 +115,7 @@ async function decide(id,force){
 }
 
 /* ---------- экраны ---------- */
-function go(next,id=''){page=next;priceSearch='';if(next==='object'){objectId=id;objectTab='subs';openSubs=new Set();expenseSearch='';showClosed=false;openObject(id)}if(next==='journal')loadJournal();if(next==='estimates')loadEstimates();if(next==='reports')openObject(report.objectId||(report.objectId=active()[0]?.id||''));draw();scrollTo(0,0)}
+function go(next,id=''){page=next;priceSearch='';if(next==='object'){objectId=id;objectTab='subs';openSubs=new Set();expenseSearch='';showClosed=false;openObject(id)}if(next==='journal'||next==='flow')loadJournal();if(next==='estimates')loadEstimates();if(next==='reports')openObject(report.objectId||(report.objectId=active()[0]?.id||''));draw();scrollTo(0,0)}
 // Расшифровка цифры: какие строки её составили. Списки чеков лежат в объектах, поэтому догружаем их.
 async function openDrill(key,id=''){
  drill={key,objectId:id};go('drill');
@@ -132,7 +132,7 @@ function draw(){
  $$('[data-page]').forEach(a=>a.classList.toggle('active',a.dataset.page===page||(page==='object'||page==='sub')&&a.dataset.page==='objects'||['estimate','oldestimate'].includes(page)&&a.dataset.page==='estimates'||page==='drill'&&a.dataset.page===(drill.objectId?'objects':drill.key==='wages'?'people':'home')));
  if(estimates)return;
  const field=['expenseSearch','priceSearch','urgentWhy'].find(id=>document.activeElement?.id===id),typing=field?document.activeElement.selectionStart:null;
- view.innerHTML=notice()+outboxHtml()+({home:homeHtml,objects:objectsHtml,object:objectHtml,people:peopleHtml,reports:reportsHtml,drill:drillHtml,sub:subHtml,help:helpHtml,journal:journalHtml,estimates:estimatesHtml,estimate:estimateHtml,materials:()=>pricesHtml('materials'),works:()=>pricesHtml('works')}[page])();
+ view.innerHTML=notice()+outboxHtml()+({home:homeHtml,objects:objectsHtml,object:objectHtml,people:peopleHtml,reports:reportsHtml,drill:drillHtml,sub:subHtml,help:helpHtml,journal:journalHtml,flow:flowHtml,estimates:estimatesHtml,estimate:estimateHtml,materials:()=>pricesHtml('materials'),works:()=>pricesHtml('works')}[page])();
  if(field){const input=$('#'+field);input?.focus();input?.setSelectionRange(typing,typing)}
 }
 function stamp(source){return source?.updatedAt?`Данные на ${new Date(source.updatedAt).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}`:''}
@@ -292,8 +292,8 @@ function planHtml(){
 }
 const planActions={
  planadd:()=>openEntry('day',{plan:true}),
- planedit:d=>{const p=plans().find(x=>x.id===d.id);openEntry('day',{planned:p,worker:p.worker,objectId:planObject(p)?.id,sub:p.sub})},
- plandone:d=>{const p=plans().find(x=>x.id===d.id),o=planObject(p);if(!o)return toast('Объект из плана не найден');enqueue('addDay',{worker:p.worker,date:p.date,hours:num(p.hours),objectId:o.id,sub:p.sub,what:p.what,planId:p.id},`День ${p.worker}, ${dateText(p.date)}, ${qtyText(p.hours)} ч, ${o.title}, ${p.sub}`)},
+ planedit:d=>{const p=plans().find(x=>x.id===d.id);openEntry('day',{planned:p,worker:p.worker,objectId:planObject(p)?.id,sub:p.sub,stage:p.stage})},
+ plandone:d=>{const p=plans().find(x=>x.id===d.id),o=planObject(p);if(!o)return toast('Объект из плана не найден');enqueue('addDay',{worker:p.worker,date:p.date,hours:num(p.hours),objectId:o.id,sub:p.sub,what:p.what,...(p.stage?{stage:p.stage}:{}),planId:p.id},`День ${p.worker}, ${dateText(p.date)}, ${qtyText(p.hours)} ч, ${o.title}, ${p.sub}`)},
  plandrop:d=>{const p=plans().find(x=>x.id===d.id);if(confirm(`Убрать из плана: ${p.worker}, ${dateText(p.date)}, ${p.sub}?`))enqueue('cancelPlan',{planId:p.id},`Убран план ${p.worker}, ${dateText(p.date)}`)},
 };
 // Будущая дата в «Рабочем дне» значит план: в расходы такой день не идёт.
@@ -322,11 +322,11 @@ function objectHtml(){
   (objectTab==='subs'?subsHtml(o,full):full?({expenses:expensesHtml,days:daysHtml,money:moneyHtml}[objectTab])(full):emptyText());
 }
 // Одна работа целиком: из чего сложился её расход. «Назад» ведёт туда, откуда открыли.
-function openSub(id,i){const s=byObject(id)?.subs[i];if(!s)return;subBack=['drill','journal','reports'].includes(page)?page:'object';objectId=id;subName=s.name;openSubs=new Set([s.name]);go('sub');openObject(id)}
+function openSub(id,i){const s=byObject(id)?.subs[i];if(!s)return;subBack=['drill','journal','flow','reports'].includes(page)?page:'object';objectId=id;subName=s.name;openSubs=new Set([s.name]);go('sub');openObject(id)}
 function subHtml(){
  const o=byObject(objectId),i=o?o.subs.findIndex(s=>s.name===subName):-1;if(i<0)return head('Работа')+emptyText();
  const s=o.subs[i],full=details[objectId],mine=rows=>recent(rows.filter(x=>x.sub===s.name)),sum=rows=>round2(rows.reduce((a,x)=>a+num(x.sum),0));
- const back=`<button class="lg-back" data-do="${subBack==='journal'?'openjournal':subBack}" data-key="${esc(drill.key)}" data-id="${esc(subBack==='drill'?drill.objectId:o.id)}">← ${esc(subBack==='drill'?DRILLS[drill.key][0]:subBack==='journal'?'Журнал работ':subBack==='reports'?'Отчёты':o.title)}</button>`;
+ const back=`<button class="lg-back" data-do="${{journal:'openjournal',flow:'openflow'}[subBack]||subBack}" data-key="${esc(drill.key)}" data-id="${esc(subBack==='drill'?drill.objectId:o.id)}">← ${esc(subBack==='drill'?DRILLS[drill.key][0]:subBack==='journal'?'Табель':subBack==='flow'?'Ход работ':subBack==='reports'?'Отчёты':o.title)}</button>`;
  const part=(title,rows,make)=>rows.length?`<h2 class="lg-title">${title}<span>${cash(sum(rows))}</span></h2>${rowsHtml(rows,make)}`:'';
  let paper='',lists=`<p class="meta">${loading?'Загружаю чеки и дни…':'Чеки и дни появятся, когда будет связь.'}</p>`;
  if(full){
@@ -335,7 +335,7 @@ function subHtml(){
   lists=part('Чеки и подрядчики',buys,x=>expenseRow(x,o.id))+part('Дни рабочих',days,dayRow)+
    (Math.abs(rest)>.01?`<section class="lg-card">${drillRow('Остальной расход','посчитан в таблице, без отдельной строки',rest)}</section>`:'')+part('Получено от заказчика',income,incomeRow);
  }
- return back+head(s.name,full||overview,paper?pdfHtml(o.id,paper,`Расходы, ${s.name}`):'')+(paper?`<div id="pdfNote">${pdfNote(o.id)}</div>`:'')+`<p class="meta">Объект: ${esc(o.title)}</p>`+subCard(s,i,full,true)+lists;
+ return back+head(s.name,full||overview,paper?pdfHtml(o.id,paper,`Расходы, ${s.name}`):'')+(paper?`<div id="pdfNote">${pdfNote(o.id)}</div>`:'')+`<p class="meta">Объект: ${esc(o.title)}</p>`+subCard(s,i,full,true)+(full?stagesHtml(o,s,full):'')+lists;
 }
 function subsHtml(o,full){
  // Сначала то, что в работе. Закрытые открываются кнопкой внизу.
@@ -419,21 +419,19 @@ function wagesPart(){
   return drillRow(r.worker,`${qtyText(r.daysCount)} дн., начислено ${cash(r.earned)}, выплачено ${cash(r.paidOut)}`,r.owed,num(r.owed)>0?`<button class="secondary" data-do="add" data-kind="payout" data-worker="${esc(r.worker)}" data-sum="${r.owed}">Выплатить</button>`:'').replace('</small></div>',`</small>${days.map(d=>`<small>${esc(d)}</small>`).join('')}</div>`)})};
 }
 
-/* ---------- журнал работ ---------- */
-// Своих записей у журнала нет: дни берутся из «Рабочего дня», готовность из работ объекта.
-const journal={tab:'days',objectId:'',days:14};
+/* ---------- табель ---------- */
+// Своих записей у табеля нет: дни берутся из «Рабочего дня». Готовность самих работ живёт на странице «Ход работ».
+const journal={objectId:'',days:14};
 const journalObjects=()=>active().filter(o=>!o.problem&&(!journal.objectId||o.id===journal.objectId));
 async function loadJournal(){for(const o of journalObjects())await openObject(o.id)}
 const weekday=iso=>{const d=new Date(iso+'T12:00');return isNaN(d)?'':d.toLocaleDateString('ru-RU',{weekday:'long'})};
-function journalHtml(){
+function objectPage(title,button,body){
  const list=journalObjects(),ready=list.filter(o=>details[o.id]),missing=list.length-ready.length;
- const tabs=[['days','По дням'],['done','Что сделано']];
- return head('Журнал работ',ready.length?details[ready[0].id]:overview,'<button class="primary" data-do="add" data-kind="day">+ День</button>')+
+ return head(title,ready.length?details[ready[0].id]:overview,button)+
   `<select id="journalObject" class="lg-search" aria-label="Объект"><option value="">Все объекты</option>${active().filter(o=>!o.problem).map(o=>`<option value="${esc(o.id)}" ${o.id===journal.objectId?'selected':''}>${esc(o.title)}</option>`).join('')}</select>`+
-  `<div class="lg-tabs">${tabs.map(([k,t])=>`<button class="${journal.tab===k?'active':''}" data-do="journal" data-tab="${k}">${t}</button>`).join('')}</div>`+
-  (missing?`<p class="meta">${loading?'Загружаю объекты…':'Часть объектов ещё не загружена.'}</p>`:'')+
-  (ready.length?(journal.tab==='days'?journalDays:journalDone)(ready):emptyText());
+  (missing?`<p class="meta">${loading?'Загружаю объекты…':'Часть объектов ещё не загружена.'}</p>`:'')+(ready.length?body(ready):emptyText());
 }
+const journalHtml=()=>objectPage('Табель','<button class="primary" data-do="add" data-kind="day">+ День</button>',journalDays);
 function journalDays(list){
  const dates=new Map(),undated=[];
  list.forEach(o=>details[o.id].days.forEach(x=>{const row={...x,o};if(!/^\d{4}-/.test(x.date||''))return undated.push(row);if(!dates.has(x.date))dates.set(x.date,[]);dates.get(x.date).push(row)}));
@@ -443,12 +441,127 @@ function journalDays(list){
  return shown.map(([date,rows])=>`<h2 class="lg-title">${esc(dateText(date))}, ${weekday(date)}<span>${qtyText(rows.reduce((s,x)=>s+num(x.days),0))} дн.</span></h2><section class="lg-card">${rows.map(line).join('')}</section>`).join('')+
   (all.length>shown.length?`<button class="secondary lg-wide" data-do="moredays">Показать раньше</button>`:undated.length?`<h2 class="lg-title">Без даты<span>${undated.length}</span></h2>${rowsHtml(undated,line)}`:'');
 }
-function journalDone(list){
- return list.map(o=>{
-  const works=details[o.id].works.filter(w=>w.status!=='Отменено'),subs=openSubsOf(o).map(s=>[s,works.filter(w=>w.sub===s.name)]);
-  const row=w=>`<button class="lg-row lg-link" data-do="progress" data-id="${esc(o.id)}" data-row="${w.row}"><div><b>${esc(w.name)}</b><small>${[typeof w.qty==='number'?`${qtyText(w.qty)} ${w.unit}`:'',w.status].filter(Boolean).map(esc).join(' · ')}</small></div><div class="r"><b>${typeof w.done==='number'||w.status==='Выполнено'?pct(doneShare(w)):'не отмечено'}</b></div><i>›</i></button>`;
-  return `<h2 class="lg-title">${esc(o.title)}</h2>`+(subs.map(([s,rows])=>`<details class="lg-card lg-done" ${subs.length<3?'open':''}><summary><b>${esc(s.name)}</b><small>отмечено ${rows.filter(w=>typeof w.done==='number'||w.status==='Выполнено').length} из ${rows.length}</small></summary>${rows.map(row).join('')||'<p class="meta">Работ нет</p>'}</details>`).join('')||'<p class="meta">Открытых работ нет</p>');
- }).join('');
+
+/* ---------- ход работ ---------- */
+const openFlow=new Set();
+const daysWord=n=>`${n} ${n%10===1&&n%100!==11?'день':n%10>1&&n%10<5&&(n%100<10||n%100>20)?'дня':'дней'}`;
+const isoDay=x=>/^\d{4}-\d{2}-\d{2}$/.test(x||''),span=(from,to)=>Math.round((Date.parse(to)-Date.parse(from))/86400000)+1;
+const manDays=rows=>round2(rows.reduce((a,x)=>a+num(x.days),0));
+// Сколько заняла работа: по календарю от первого до последнего дня и отдельно в человеко-днях.
+function workTime(full,name,finished){
+ const days=full.days.filter(d=>d.sub===name),stages=stagesOf(full,name).map(s=>stageInfo(s,days)),dates=[...days.map(d=>d.date),...stages.flatMap(s=>[s.from,s.to])].filter(isoDay).sort();
+ if(!dates.length)return '';
+ const from=dates[0],to=finished||dates.at(-1)>today()?dates.at(-1):today(),man=manDays(days);
+ return `<b>${daysWord(span(from,to))}</b> по календарю, с ${shortDay(from)}${finished?` по ${shortDay(to)}`:''}${man?` · <b>${qtyText(man)}</b> чел.-дн.`:''}`;
+}
+const FLOW=[['now','В работе'],['unpaid','Выполнено, но не оплачено'],['next','Не начато'],['paid','Выполнено и оплачено, можно закрыть']];
+function flowOf(full,s){
+ const works=full.works.filter(w=>w.sub===s.name&&w.status!=='Отменено'),ready=works.filter(w=>w.status==='Выполнено').length;
+ const started=ready||works.some(w=>w.status!=='Не начато')||full.days.some(d=>d.sub===s.name)||stagesOf(full,s.name).some(x=>x.state!=='не начат');
+ const kind=works.length&&ready===works.length?(num(s.estimate)&&!(num(s.due)>0)?'paid':'unpaid'):started?'now':'next';
+ const pay=num(s.due)>0?`заказчик должен ${cash(s.due)}`:num(s.estimate)?'оплачено':[num(s.draft)?`цена не утверждена, черновик ${cash(s.draft)}`:'цена не утверждена',num(s.received)?`аванс ${cash(s.received)}`:''].filter(Boolean).join(', ');
+ return{s,works,ready,kind,pay};
+}
+const flowHtml=()=>objectPage('Ход работ','<button class="primary" data-do="ideaadd">+ В планы</button>',list=>list.map(o=>{
+ const full=details[o.id],all=openSubsOf(o).map(s=>flowOf(full,s)),ideas=full.ideas;
+ return `<h2 class="lg-flow">${esc(o.title)}</h2>`+FLOW.map(([kind,title])=>{const rows=all.filter(x=>x.kind===kind);return rows.length?`<h2 class="lg-title">${title}<span>${rows.length}</span></h2><section class="lg-card">${rows.map(x=>flowRow(o,full,x)).join('')}</section>`:''}).join('')+(all.length?'':'<p class="meta">Открытых работ нет</p>')+
+  (ideas?.length?`<h2 class="lg-title">В планах<span>${ideas.length}</span></h2><section class="lg-card">${ideas.map(x=>ideaRow(o,x)).join('')}</section>`:'');
+}).join(''));
+function flowRow(o,full,{s,works,ready,kind,pay}){
+ const key=o.id+'|'+s.name,open=openFlow.has(key),time=workTime(full,s.name,['unpaid','paid'].includes(kind)),stages=stagesOf(full,s.name),passed=stages.filter(x=>x.state==='готово').length;
+ const row=w=>`<button class="lg-row lg-link" data-do="progress" data-id="${esc(o.id)}" data-row="${w.row}"><div>${esc(taskName(w.name))}<small>${[typeof w.qty==='number'?`${qtyText(w.qty)} ${w.unit}`:'',w.status].filter(Boolean).map(esc).join(' · ')}</small></div><div class="r">${typeof w.done==='number'||w.status==='Выполнено'?pct(doneShare(w)):''}</div><i>›</i></button>`;
+ return `<div class="lg-step"><button class="lg-row lg-link" data-do="flowsub" data-key="${esc(key)}" aria-expanded="${open}"><div><b>${esc(s.name)}</b><small>${[works.length?`готово ${ready} из ${works.length}`:'работы ещё не внесены',stages.length?`этапов ${passed} из ${stages.length}`:'',pay].filter(Boolean).map(esc).join(' · ')}</small>${time?`<small>${time}</small>`:''}</div><i>${open?'−':'+'}</i></button>`+
+  (open?`<div class="lg-inside">${works.map(row).join('')}<button class="secondary lg-wide" data-do="opensub" data-id="${esc(o.id)}" data-i="${o.subs.indexOf(s)}">График, чеки и дни</button></div>`:'')+'</div>';
+}
+
+/* ---------- график одной работы ---------- */
+const STAGE_STATES=['не начат','идёт','готово'];
+const stagesOf=(full,name)=>(full.stages||[]).filter(s=>s.sub===name);
+// Начало и конец берём из отметки, а если её нет, из дней рабочих на этом этапе.
+function stageInfo(stage,days){
+ const mine=days.filter(d=>d.sub===stage.sub&&d.stage===stage.name),dates=mine.map(d=>d.date).filter(isoDay).sort(),state=stage.state==='не начат'&&dates.length?'идёт':stage.state;
+ const from=[stage.start,dates[0]].filter(isoDay).sort()[0]||'',to=state==='готово'?(isoDay(stage.end)?stage.end:dates.at(-1)||from):state==='идёт'?today():'';
+ return{...stage,state,from,to,man:manDays(mine)};
+}
+function stagesHtml(o,s,full){
+ if(!full.stages)return '';
+ const list=stagesOf(full,s.name).map(x=>stageInfo(x,full.days)),shut=s.status==='закрыто',ready=list.filter(x=>x.state==='готово').length,known=list.filter(x=>x.from),start=known.map(x=>x.from).sort()[0],end=known.map(x=>x.to).sort().at(-1),total=start?span(start,end):0,time=workTime(full,s.name,shut||list.length>0&&ready===list.length);
+ const bar=x=>`<span class="lg-bar">${x.from?`<u style="left:${(span(start,x.from)-1)/total*100}%;width:${span(x.from,x.to)/total*100}%"></u>`:''}</span>`;
+ const when=x=>[x.state==='не начат'||!x.from?(x.state==='не начат'?'не начат':'дата не указана'):x.state==='идёт'?`${shortDay(x.from)}, идёт ${span(x.from,x.to)}-й день`:x.from===x.to?shortDay(x.from):`${shortDay(x.from)} – ${shortDay(x.to)}`,x.man?`${qtyText(x.man)} чел.-дн.`:''].filter(Boolean).join(' · ');
+ const row=(x,i)=>`<button class="lg-row lg-link lg-stage ${{'готово':'is-ready','идёт':'is-now'}[x.state]||''}" data-do="stage" data-key="${esc(x.id)}" ${shut?'disabled':''}><b>${x.state==='готово'?'✓':i+1}</b><div>${esc(x.name)}<small>${when(x)}</small></div>${bar(x)}<em>${x.state}</em></button>`;
+ return `<h2 class="lg-title">График${list.length?`<span>${ready} из ${list.length}</span>`:''}</h2><section class="lg-card">${time?`<p class="lg-time">${time}</p>`:''}${list.map(row).join('')||'<p class="meta">Этапов ещё нет. Напишите их по порядку, и будет видно, что готово и сколько занял каждый.</p>'}${shut?'':`<div class="lg-buttons"><button class="secondary" data-do="stagesedit">${list.length?'Изменить этапы':'Написать этапы'}</button><button class="secondary" data-do="stagescopy">Взять этапы из другой работы</button></div>`}</section>`;
+}
+// Строка с прежним названием это прежний этап. Если число строк не изменилось, новое название на том же месте считаем переименованием.
+function matchStages(old,names){
+ const left=old.filter(s=>!names.includes(s.name)),same=old.length===names.length;
+ return names.map((name,i)=>{const was=old.find(s=>s.name===name)||(same&&left.includes(old[i])?old[i]:null);return was?{id:was.id,name}:{name}});
+}
+const stageLines=text=>text.split('\n').map(x=>x.replace(/^\s*\d+[.)]\s*/,'').trim()).filter(Boolean);
+function stagesForm(names){
+ const o=byObject(objectId),sub=subName,full=details[objectId],old=stagesOf(full,sub);
+ openForm('Этапы по порядку',`<p class="meta">${esc(sub)}</p>`+field('Каждый этап с новой строки',`<textarea name="stages" rows="12">${esc((names||old.map(s=>s.name)).join('\n'))}</textarea>`)+'<p class="meta">Чтобы поменять порядок, переставьте строки. Дни и отметки останутся у своих этапов.</p>',
+  async v=>{
+   const list=stageLines(v.stages),stages=matchStages(old,list);
+   if(new Set(list.map(x=>x.toLowerCase())).size<list.length)return toast('Два этапа называются одинаково');
+   const gone=old.filter(s=>!stages.some(x=>x.id===s.id)&&stageInfo(s,full.days).state!=='не начат');
+   if(!list.length&&!old.length)return toast('Напишите хотя бы один этап');
+   if(gone.length&&!confirm(`Убрать начатые этапы: ${gone.map(s=>s.name).join(', ')}?\nДни рабочих останутся.`))return;
+   if(await enqueue('saveStages',{objectId:o.id,sub,stages},`Этапы, ${sub}: ${list.length}`))closeModals();
+  });
+}
+const flowActions={
+ openflow:()=>go('flow'),
+ flowsub:d=>{openFlow.has(d.key)?openFlow.delete(d.key):openFlow.add(d.key);draw()},
+ stagesedit:()=>stagesForm(),
+ stagescopy:()=>{
+  const sources=Object.entries(details).filter(([id])=>byObject(id)).flatMap(([id,full])=>[...new Set((full.stages||[]).map(s=>s.sub))].filter(n=>id!==objectId||n!==subName).map(n=>[byObject(id).title,n,stagesOf(full,n).map(s=>s.name)]));
+  if(!sources.length)return toast('В других работах этапов ещё нет');
+  openForm('Взять этапы из другой работы',field('Работа',`<select name="from">${sources.map(([t,n,l],i)=>`<option value="${i}">${esc(n)}, ${esc(t)}, этапов ${l.length}</option>`).join('')}</select>`)+'<p class="meta">Список откроется для правки. Прежние этапы этой работы останутся сверху.</p>',async v=>{const mine=stagesOf(details[objectId],subName).map(s=>s.name);stagesForm([...new Set([...mine,...sources[+v.from][2]])])},'Дальше');
+ },
+ stage:d=>{
+  const id=objectId,s=details[id].stages.find(x=>x.id===d.key),x=stageInfo(s,details[id].days);
+  openForm('Этап',`<p><b>${esc(x.name)}</b></p>`+field('Состояние',`<select name="state">${STAGE_STATES.map(t=>`<option ${t===x.state?'selected':''}>${t}</option>`).join('')}</select>`)+`<div class="grid2 keep2"><label id="stageStart">Начали<input name="start" type="date" max="${today()}" value="${x.from}"></label><label id="stageEnd">Закончили<input name="end" type="date" max="${today()}" value="${x.state==='готово'?x.to:''}"></label></div><p class="meta">Деньги и дни рабочих от этого не меняются.</p>`,
+   async v=>{
+    const start=v.state==='не начат'?'':v.start,end=v.state==='готово'?v.end:'';
+    if(v.state==='не начат'&&x.man)return toast('На этом этапе уже есть дни рабочих');
+    if(start&&end&&end<start)return toast('Конец раньше начала');
+    if(await enqueue('markStage',{objectId:id,stageId:s.id,state:v.state,start,end},`Этап «${x.name}»: ${v.state}`))closeModals();
+   });
+  const state=entryBody.querySelector('[name=state]'),start=entryBody.querySelector('[name=start]'),end=entryBody.querySelector('[name=end]');
+  const show=()=>{$('#stageStart').hidden=state.value==='не начат';$('#stageEnd').hidden=state.value!=='готово';if(state.value!=='не начат'&&!start.value)start.value=today();if(state.value==='готово'&&!end.value)end.value=today()};
+  state.addEventListener('change',show);show();
+ },
+ ideaadd:()=>ideaForm(),ideaedit:d=>ideaForm(d.id,findIdea(d)),
+ ideadrop:d=>{const x=findIdea(d);if(confirm(`Убрать из планов: ${x.what}?`))enqueue('updateIdea',{objectId:d.id,ideaId:x.id,drop:true},`Убрано из планов: ${x.what}`)},
+ ideaplace:d=>{
+  const x=findIdea(d),o=byObject(d.id),full=details[d.id];
+  openForm('Поставить в работу',field('Что сделать',`<input name="name" value="${esc(x.what)}" required autocomplete="off">`)+`<input type="hidden" name="objectId" value="${esc(d.id)}">`+subPick+field('Куда',`<select name="where"><option value="work">Отдельная работа</option><option value="stage">Этап в график этой работы, последним</option></select>`)+`<div class="grid2 keep2" id="ideaWork">${field('Сделать до, если известно',`<input name="due" type="date" min="${today()}">`)}${field('Кто делает',`<input name="who" value="" autocomplete="off">`)}</div>`,
+   async v=>{
+    const name=v.name.trim();if(!name)return toast('Напишите, что сделать');
+    if(v.where==='stage'){
+     const old=stagesOf(full,v.sub);if(old.some(s=>s.name.toLowerCase()===name.toLowerCase()))return toast('Такой этап в графике уже есть');
+     if(await enqueue('saveStages',{objectId:o.id,sub:v.sub,stages:[...old.map(s=>({id:s.id,name:s.name})),{name}],ideaId:x.id},`В график, ${v.sub}: ${name}`))closeModals();return;
+    }
+    if(await enqueue('addWork',{objectId:o.id,sub:v.sub,name,status:'Не начато',...(v.due?{due:v.due}:{}),...(v.who.trim()?{who:v.who.trim()}:{}),ideaId:x.id},`В работу: ${name}`))closeModals();
+   },'Поставить');
+  form.sub=x.sub;fillSubs();
+  const where=entryBody.querySelector('[name=where]');where.addEventListener('change',()=>{$('#ideaWork').hidden=where.value==='stage'});
+ },
+};
+/* ---------- в планах ---------- */
+const findIdea=d=>details[d.id].ideas.find(x=>x.id===d.key);
+function ideaRow(o,x){
+ const button=(act,text,main)=>`<button class="${main?'primary':'secondary'}" data-do="${act}" data-id="${esc(o.id)}" data-key="${esc(x.id)}">${text}</button>`;
+ return `<div class="lg-ur lg-idea"><div><b>${esc(x.what)}</b><small>${[x.sub||'работа не выбрана',x.note].filter(Boolean).map(esc).join(' · ')}</small>${x.agreed==='да'?'':'<em>Не обсуждено до конца</em>'}${x.who?`<small>Кто знает, с кем обсудить: ${esc(x.who)}</small>`:''}</div><div class="lg-buttons">${button('ideaplace','Поставить в работу',true)}${button('ideaedit','Изменить')}${button('ideadrop','Убрать')}</div></div>`;
+}
+function ideaForm(id,x){
+ openForm(x?'Изменить запись':'В планы',field('Что сделать',`<input name="what" value="${esc(x?.what)}" required autocomplete="off">`)+(x?`<input type="hidden" name="objectId" value="${esc(id)}">`:placeFields())+'<label id="subField">Подобъект, если известен<select name="sub"></select></label>'+field('Кто знает, с кем обсудить',`<input name="who" value="${esc(x?.who)}" autocomplete="off">`)+field('Заметка',`<input name="note" value="${esc(x?.note)}" autocomplete="off">`)+`<label class="lg-check"><input type="checkbox" name="open" ${x?.agreed==='да'?'':'checked'}><span>Не обсуждено до конца</span></label><p class="meta">Срок и исполнитель не нужны. Заказчик этого списка не видит.</p>`,
+  async v=>{
+   const what=v.what.trim();if(!what)return toast('Напишите, что сделать');
+   const entry={objectId:v.objectId,what,sub:v.sub,who:v.who.trim(),note:v.note.trim(),agreed:!v.open};
+   if(await enqueue(x?'updateIdea':'addIdea',x?{...entry,ideaId:x.id}:{...entry,today:today()},`В планах: ${what}`))closeModals();
+  },x?'Сохранить':'Добавить');
+ Object.assign(form,{sub:x?.sub,anySub:true});fillSubs();
 }
 
 /* ---------- цены материалов и расценки работ ---------- */
@@ -705,8 +818,9 @@ const HELP=[
  ['Срочное',['Первый блок на «Главной»: <b>работы</b> и <b>закупки</b> со сроком. Просроченное стоит сверху красным.','<b>Сделали или купили.</b> Нажмите «Выполнено» или «Куплено». До конца дня отметку можно вернуть.','<b>Не успели.</b> Нажмите «Не выполнено» или «Не куплено» и выберите новый день. ERP считает, сколько раз переносили.','<b>Чек.</b> После «Куплено» нажмите «+ Внести чек»: объект и название уже заполнены. Без чека закупка в расходы не идёт.','<b>Добавить.</b> «+ Срочная работа»: выберите работу из списка объекта или напишите новую. Для своих дел, например «взять дрель», выберите «Моё дело»: в работы объекта и в отчёт заказчику оно не попадёт.']],
  ['Каждый день',['<b>Купили что-то.</b> Кнопка «+ Чек» внизу. Сфотографируйте чек, впишите сумму и магазин, выберите объект и работу. Нажмите «Внести».','<b>Рабочий отработал день.</b> Главная, «+ Рабочий день». Выберите рабочего, часы и работу. Ставка подставится сама.','<b>План на завтра.</b> Главная, «+ Запланировать день». В расходы он не идёт. Вечером нажмите «Отработан», и день запишется. «Изменить», если часы другие, «Не вышел», если рабочего не было.','<b>Отдали деньги рабочему.</b> Главная, «+ Выплата».','<b>Заказчик заплатил.</b> Главная, «+ Приход денег».']],
  ['Посмотреть деньги',['На «Главной» четыре цифры. Нажмите на любую, откроется список, из чего она сложилась. Нажмите на строку списка, откроется сама работа: чеки, дни рабочих и оплаты.','<b>Вложено ваших денег:</b> работы, где вы потратили больше, чем получили.','<b>Должны заказчики:</b> утверждённая смета минус оплаты, плюс покупки за заказчика.','<b>Не оплачено поставщикам:</b> счета, которые ещё не закрыты. Оплатили, нажмите «Оплачено».','<b>К выплате рабочим:</b> кому сколько и за какие дни.']],
- ['Объект',['«Объекты», выберите объект. Нажмите на работу, увидите её состав и расходы.','<b>Цена заказчику.</b> Нажмите на строку внутри работы, впишите количество и цену. Пока цены нет, в смете стоит «черновик» или «нет сметы», и прибыль не считается.','<b>Готовность.</b> «Журнал работ», «Что сделано»: нажмите на работу, впишите «Готово, %». Без него промежуточный отчёт считает работу за 0%.']],
- ['Журнал работ',['Заполняется сам. <b>По дням:</b> кто, где и что делал, из записей «Рабочий день».','<b>Что сделано:</b> готовность каждой работы в процентах. Нажмите на работу, чтобы отметить.']],
+ ['Объект',['«Объекты», выберите объект. Нажмите на работу, увидите её состав и расходы.','<b>Цена заказчику.</b> Нажмите на строку внутри работы, впишите количество и цену. Пока цены нет, в смете стоит «черновик» или «нет сметы», и прибыль не считается.','<b>Готовность.</b> «Ход работ», откройте работу, нажмите на строку и впишите «Готово, %». Без него промежуточный отчёт считает работу за 0%.']],
+ ['Табель',['Кто, где и что делал, по дням. Заполняется сам из записей «Рабочий день».']],
+ ['Ход работ',['Все открытые работы: <b>в работе</b>, <b>выполнено, но не оплачено</b>, <b>не начато</b>. Нажмите на работу, увидите её состав, готовность и сколько времени она заняла.','<b>График.</b> Откройте работу, «График, чеки и дни», «Написать этапы»: каждый этап с новой строки, по порядку. Нажмите на этап, чтобы отметить «идёт» или «готово».','<b>Время этапа</b> считается само, если в «Рабочем дне» выбрать этап. Для чужих бригад поставьте дни начала и конца в самом этапе.','<b>В планах:</b> работы, о которых уже знаете, но не решили, как, когда и кто. Кнопка «+ В планы». Когда договоритесь, нажмите «Поставить в работу».']],
  ['Цены',['<b>Цены материалов</b> и <b>Расценки работ</b> в меню слева. Нажмите на строку, впишите новую цену, «Сохранить». Она сразу уйдёт в Google Таблицу.','Готовые сметы от этого не меняются, новая цена пойдёт в следующие.']],
  ['Сметы',['<b>Открытые</b> и <b>Закрытые</b> стоят на разных вкладках. Цвет полоски: жёлтый черновик, синий отправлена, зелёный утверждена, серый закрыта, красный сметы ещё нет.','<b>Требует согласования:</b> красным выделены строки без цены и цены, которые вы ещё не согласовали. Когда согласуете, нажмите на строку, впишите цену и в поле «Цена» выберите «Согласована».','<b>Новая смета:</b> кнопка в «Сметах» или в самом объекте. Выберите работу и добавляйте строки. Работа подсказывается из «Расценок», цена подставляется сама.','<b>Отправить заказчику:</b> откройте смету, «Для заказчика», затем значок «PDF», чтобы открыть, или ящичек со стрелкой вверх, чтобы отправить (почта, Telegram, WhatsApp) или сохранить. Печатать можно из открытого PDF. Состояние сметы от этого не меняется, пометку «отправлена» ставите сами. Ваших расходов и заметок там нет. Накладные и плановые расходы, например 30%, стоят отдельной строкой под итогом.','<b>То, что ещё предстоит:</b> в строке, в поле «Кто видит строку», выберите «под итогом». Заказчик увидит её в блоке «Далее требуется», в сумму она не войдёт.','<b>Перечень работ:</b> напишите в названии двоеточие, например «Работа: резка, установка, покраска». В смете перечень встанет под названием.','<b>Свои расходы в смете:</b> «+ Строка», в поле «Кто видит строку» выберите «Только я». Вверху сметы увидите, сколько вам останется.','<b>Утвердить</b> нажимайте, когда заказчик согласился. До этого смета в деньги объекта не входит, после этого появится в «Должны заказчики» и в прибыли.','<b>Новый объект:</b> «Объекты», кнопка «+ Новый объект».']],
  ['Отчёты',['<b>Для меня:</b> расходы, прибыль и маржинальность. Заказчику не отправлять.','<b>Для заказчика:</b> работы, цены, готовность и оплаты, без ваших расходов.','<b>Промежуточный:</b> сколько сделано на сегодня. <b>Конечный:</b> все работы как готовые, для расчёта в конце.','В «Что включить» отметьте нужные работы. Значок «PDF» открывает отчёт готовым файлом, ящичек со стрелкой вверх отправляет его или сохраняет.','Нажмите на цифру в столбце «Расход», откроются чеки и дни этой работы. То же в «Объектах». Там же значок «PDF», чтобы напечатать расходы.']],
@@ -798,7 +912,7 @@ function openEntry(kind,preset={}){
  const known=[...new Set(Object.values(details).flatMap(o=>o.income.map(x=>x.from)).filter(Boolean))],payers=['Заказчик',...known.filter(x=>x!=='Заказчик'),...(known.some(x=>x.startsWith('КБ'))?[]:['КБ'])];
  entryBody.innerHTML={
   expense:()=>`<label class="lg-photo"><input type="file" id="entryPhoto" accept="image/*"><span id="photoText">Сфотографировать чек или выбрать фото</span><img id="photoPreview" alt="" hidden></label><div class="grid2 keep2">${sum}${date}</div>${f('Магазин или подрядчик',`<input name="supplier" list="supplierHints" autocomplete="off" required><datalist id="supplierHints">${suppliers.map(s=>`<option value="${esc(s)}"></option>`).join('')}</datalist>`)}${f('Что купили','<input name="what" autocomplete="off">')}${objectField}${subField}<div class="grid2 keep2">${f('Тип',`<select name="type">${EXPENSE_TYPES.map(t=>`<option>${t}</option>`).join('')}</select>`)}${f('Кто платил','<select name="payer"><option>Олег</option><option>КБ</option><option>Склад</option></select>')}</div><div class="grid2 keep2">${f('Номер чека','<input name="receipt" autocomplete="off">')}${f('Оплачено','<select name="paid"><option value="да">да</option><option value="нет">ещё нет</option></select>')}</div>`,
-  day:()=>`${worker}<div class="grid2 keep2">${date.replace(`max="${today()}"`,preset.planned?`max="${today()}"`:`max="${dayShift(today(),30)}"`)}${f('Часов','<select name="hours"><option value="8">8, целый день</option><option value="4">4, полдня</option><option value="2">2</option><option value="6">6</option><option value="10">10</option></select>')}</div>${objectField}${subField}${f('Что делал','<input name="what" autocomplete="off">')}<p class="meta" id="planHint" hidden>Это план. В расходы он не идёт, пока вы не отметите день отработанным на «Главной».</p>`,
+  day:()=>`${worker}<div class="grid2 keep2">${date.replace(`max="${today()}"`,preset.planned?`max="${today()}"`:`max="${dayShift(today(),30)}"`)}${f('Часов','<select name="hours"><option value="8">8, целый день</option><option value="4">4, полдня</option><option value="2">2</option><option value="6">6</option><option value="10">10</option></select>')}</div>${objectField}${subField}<label id="stageField" hidden>Этап<select name="stage"></select></label>${f('Что делал','<input name="what" autocomplete="off">')}<p class="meta" id="planHint" hidden>Это план. В расходы он не идёт, пока вы не отметите день отработанным на «Главной».</p>`,
   payout:()=>`${worker}<div class="grid2 keep2">${sum}${date}</div>${f('За какой период','<input name="period" autocomplete="off" placeholder="например, 19–25.12">')}<label class="lg-check"><input type="checkbox" name="signed"><span>Подпись получена</span></label>`,
   income:()=>`<div class="grid2 keep2">${sum}${date}</div>${objectField}${subField}${f('От кого',`<select name="from">${payers.map(x=>`<option>${esc(x)}</option>`).join('')}</select>`)}${f('За что','<input name="what" autocomplete="off" placeholder="аванс, платёж, наличные">')}`,
   work:()=>`${w?`<p class="meta">${esc(w.sub)}</p>`:objectField+subField}${f('Работа',`<input name="name" value="${esc(w?.name)}" required autocomplete="off">`)}<div class="grid3 keep3">${f('Кол-во',`<input name="qty" inputmode="decimal" value="${w&&typeof w.qty==='number'?String(w.qty).replace('.',','):''}">`)}${f('Ед.',`<input name="unit" value="${esc(w?.unit)}">`)}${f('Цена, €',`<input name="price" inputmode="decimal" value="${w&&typeof w.price==='number'?String(w.price).replace('.',','):''}">`)}</div><div class="grid2 keep2">${f('Статус',`<select name="status">${WORK_STATUSES.map(s=>`<option ${s===(w?.status||'В работе')?'selected':''}>${s}</option>`).join('')}</select>`)}${f('Готово, %',`<input name="done" inputmode="numeric" value="${w&&typeof w.done==='number'?Math.round(w.done*100):''}" placeholder="0–100">`)}</div><p class="meta">Цена заказчику без НДС. Она сразу попадает в «Смету» объекта.</p>`
@@ -814,11 +928,18 @@ function openEntry(kind,preset={}){
 function fillSubs(){
  const select=entryBody.querySelector('[name=sub]');if(!select)return;
  const field=$('#subField'),id=entryBody.querySelector('[name=objectId]').value,tool=id===TOOL;
- field.classList.toggle('hidden',tool);select.required=!tool;if(tool)return;
+ field.classList.toggle('hidden',tool);select.required=!tool&&!form.anySub;if(tool)return;
  const o=byObject(id),names=openSubsOf(o).map(s=>s.name);
  if(form.kind==='income'&&(o.tiles||[]).some(t=>t.label===ADVANCE))names.unshift(ADVANCE);
  const buys=form.kind==='expense'&&(o.tiles||[]).some(t=>t.label.startsWith('Заказчик вернёт'));
- select.innerHTML=(names.length===1&&!buys?'':'<option value="">Выберите</option>')+subOptions(id,names)+(buys?'<option value="#client">Куплено за заказчика, он вернёт</option>':'');
+ select.innerHTML=(names.length===1&&!buys&&!form.anySub?'':`<option value="">${form.anySub?'Ещё не решено':'Выберите'}</option>`)+subOptions(id,names)+(buys?'<option value="#client">Куплено за заказчика, он вернёт</option>':'');
+ fillStages();
+}
+// Этап спрашиваем только у работы, где есть график.
+function fillStages(){
+ const box=$('#stageField');if(!box)return;
+ const id=entryBody.querySelector('[name=objectId]').value,sub=entryBody.querySelector('[name=sub]').value,list=details[id]?stagesOf(details[id],sub):[],select=box.querySelector('select'),was=select.value||form.stage;
+ box.hidden=!list.length;select.innerHTML='<option value="">Не указан</option>'+list.map(s=>`<option ${s.name===was?'selected':''}>${esc(s.name)}</option>`).join('');
 }
 // Работы, на которые недавно записывали дни, чеки или план, стоят первыми.
 function recentSubs(id){
@@ -836,7 +957,7 @@ async function recallObject(id){
  if(id===TOOL||details[id])return;
  const job=form,saved=await cacheGet('object:'+id);if(!saved||details[id])return;
  details[id]=saved;
- if(form===job&&modal.classList.contains('open')&&entryBody.querySelector('[name=objectId]')?.value===id&&!entryBody.querySelector('[name=sub]').value)fillSubs();
+ if(form===job&&modal.classList.contains('open')&&entryBody.querySelector('[name=objectId]')?.value===id&&!entryBody.querySelector('[name=sub]').value)fillSubs();else if(form===job)fillStages();
 }
 async function readPhoto(file){
  const img=await createImageBitmap(file,{imageOrientation:'from-image'}),k=Math.min(1,1600/Math.max(img.width,img.height)),c=document.createElement('canvas');
@@ -851,7 +972,7 @@ async function submitEntry(){
   const where=v.objectId===TOOL?TOOL:v.sub==='#client'?'clientBuy':'expense';
   action='addExpense';entry={place:where,objectId:where===TOOL?'':v.objectId,sub:where==='expense'?v.sub:'',date:v.date,sum,supplier:v.supplier,what:v.what,type:v.type,payer:v.payer,paid:v.paid==='да',receipt:v.receipt,photo};if(form.buyId)entry.buyId=form.buyId;
   label=`Чек ${v.supplier}, ${money(sum)}, ${where===TOOL?'мелкий инструмент':place}`;
- }else if(kind==='day'){const plan=v.date>today();action=plan?'addPlan':'addDay';entry={worker:v.worker,date:v.date,hours:+v.hours,objectId:v.objectId,sub:v.sub,what:v.what};if(form.planned)entry.planId=form.planned.id;label=`${plan?'План':'День'} ${v.worker}, ${dateText(v.date)}, ${v.hours} ч, ${place}`}
+ }else if(kind==='day'){const plan=v.date>today();action=plan?'addPlan':'addDay';entry={worker:v.worker,date:v.date,hours:+v.hours,objectId:v.objectId,sub:v.sub,what:v.what};if(v.stage)entry.stage=v.stage;if(form.planned)entry.planId=form.planned.id;label=`${plan?'План':'День'} ${v.worker}, ${dateText(v.date)}, ${v.hours} ч, ${place}`}
  else if(kind==='payout'){action='addPayout';entry={worker:v.worker,sum,date:v.date,period:v.period,signed:!!v.signed};label=`Выплата ${v.worker}, ${money(sum)}`}
  else if(kind==='income'){action='addIncome';entry={sum,date:v.date,objectId:v.objectId,sub:v.sub,from:v.from,what:v.what};label=`Приход ${money(sum)}, ${place}`}
  else{
@@ -870,6 +991,7 @@ async function submitEntry(){
 $('#entryForm').onsubmit=e=>{e.preventDefault();const b=$('#entrySubmit');if(b.disabled)return;b.disabled=true;submitEntry().finally(()=>{b.disabled=false})};
 entryBody.addEventListener('change',async e=>{
  if(e.target.name==='objectId'){if(!$('#subField'))return;fillSubs();return recallObject(e.target.value)}
+ if(e.target.name==='sub')return fillStages();
  if(e.target.name==='date')return markPlan();
  if(e.target.id!=='entryPhoto'||!e.target.files[0])return;
  const button=$('#entrySubmit');button.disabled=true;
@@ -890,9 +1012,9 @@ const actions={
  set:d=>{report[d.key]=d.value;draw()},
  pick:d=>{const o=byObject(report.objectId);report.subs=new Set(o.subs.filter(s=>d.pick==='all'||(s.status==='закрыто')===(d.pick==='closed')).map(s=>s.name));draw()},
  price:d=>{const works=d.kind==='works',x=d.id?byId(state.library[d.kind],d.id):null;works?openLibraryWorkEditor(x):openMaterialEditor(x)},
- openjournal:()=>go('journal'),journal:d=>{journal.tab=d.tab;draw()},moredays:()=>{journal.days+=14;draw()},
+ openjournal:()=>go('journal'),moredays:()=>{journal.days+=14;draw()},
  progress:d=>{objectId=d.id;openEntry('work',{objectId,work:details[objectId].works.find(w=>w.row===+d.row)})},
- ...estimateActions,...pdfActions,...planActions,...urgentActions,
+ ...estimateActions,...pdfActions,...planActions,...urgentActions,...flowActions,
  force:d=>decide(d.id,true),
  drop:d=>{const x=outbox.find(i=>i.id===d.id);if(x&&(x.state==='twin'||confirm(`Удалить запись, не внося в таблицу?\n${x.label}`)))decide(d.id,false)}
 };
