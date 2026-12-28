@@ -32,7 +32,7 @@ function handle_(e, handler) {
 
 function handleGet_(e) {
   const request = e && e.parameter ? e.parameter : {};
-  authorize_(request.token);
+  if (!authorized_(request.token)) return json_({ error: 'Unauthorized' }, request.callback);
   if (request.action === 'upsertMaterial') {
     const material = JSON.parse(request.material || '{}');
     return upsertMaterial_(material, request.callback);
@@ -84,7 +84,7 @@ function handleGet_(e) {
 
 function handlePost_(e) {
   const request = JSON.parse((e && e.postData && e.postData.contents) || '{}');
-  authorize_(request.token);
+  if (!authorized_(request.token)) return json_({ error: 'Unauthorized' });
   if (LEDGER_ACTIONS[request.action]) return ledgerRequest_(request);
 if (request.action === 'upsertEstimate' && request.estimate) {
   const estimate = typeof request.estimate === 'string' ? JSON.parse(request.estimate) : request.estimate;
@@ -292,9 +292,10 @@ function assignedId_(kind, clientId, create) {
   return id;
 }
 
-function authorize_(token) {
+// Отказ возвращается ответом, а не падением: иначе приложение не отличит неверный код от плохой связи.
+function authorized_(token) {
   const expected = PropertiesService.getScriptProperties().getProperty('SYNC_TOKEN');
-  if (!expected || token !== expected) throw new Error('Unauthorized');
+  return !!expected && token === expected;
 }
 
 function nextId_(sheet) {
@@ -325,13 +326,13 @@ const GENERAL_TITLE = 'Учёт Общий';
 const STORE_TITLE = 'Учёт Склад и инструмент';
 const ADVANCE_SUB = 'Аванс от КБ';
 const LEDGER_ACTIONS = {
-  ledgers: readLedgers_, ledger: readLedger_, people: readPeople_,
+  check: () => ({ ok: true }), ledgers: readLedgers_, ledger: readLedger_, people: readPeople_,
   addExpense: addExpense_, addDay: addDay_, addPayout: addPayout_, addIncome: addIncome_,
   addWork: addWork_, updateWork: updateWork_, setPaid: setPaid_,
   saveEstimate: saveEstimate_, approveEstimate: approveEstimate_, reopenEstimate: reopenEstimate_, addObject: addObject_,
   addPlan: addPlan_, cancelPlan: cancelPlan_
 };
-const LEDGER_READS = ['ledgers', 'ledger', 'people'];
+const LEDGER_READS = ['check', 'ledgers', 'ledger', 'people'];
 const SUMMARY_FIELDS = {
   'Подобъект': 'name', 'Статус': 'status', 'Смета, €': 'estimate', 'Черновик сметы, €': 'draft', 'Получено, €': 'received',
   'Заказчик должен, €': 'due', 'Рабочие, €': 'labour', 'Подрядчики, €': 'contractors', 'Материалы и прочее, €': 'materials',

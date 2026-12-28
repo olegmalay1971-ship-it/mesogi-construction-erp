@@ -38,13 +38,15 @@ const priced=w=>typeof w.sum==='number';
 async function ask(action,payload={}){
  const data=await googlePost({action,...payload});
  if(data?.error==='Unknown action'){const e=new Error('old-script');e.oldScript=true;throw e}
+ if(data?.error==='Unauthorized'){const e=new Error('bad-code');e.badCode=true;throw e}
  if(!data||data.error&&!data.invalid)throw new Error(data?.error||'Google не ответил');
  return data;
 }
+const problemOf=e=>e.badCode?'bad-code':e.oldScript?'old-script':'no-answer';
 async function load(what,fn){
  if(!connected()||!navigator.onLine)return;
  loading=what;draw();
- try{await fn();problem=''}catch(e){console.warn('Ledger load failed',what,e);problem=e.oldScript?'old-script':'no-answer'}
+ try{await fn();problem=''}catch(e){console.warn('Ledger load failed',what,e);problem=problemOf(e)}
  loading='';draw();
 }
 const loadOverview=()=>load('overview',async()=>{overview=await ask('ledgers');await cachePut('overview',overview)});
@@ -93,7 +95,7 @@ async function sendAll(){
    if(data.ok){await dropEntry(item.id);outbox=outbox.filter(x=>x!==item);done++;touched.add(item.entry.objectId||'')}
    else{delete item.busy;item.state=data.duplicates?'twin':'bad';item.twins=data.duplicates;item.error=data.error;await saveEntry(item)}
    problem='';
-  }catch(e){console.warn('Ledger entry not sent',e);item.failed=true;problem=e.oldScript?'old-script':'no-answer'}
+  }catch(e){console.warn('Ledger entry not sent',e);item.failed=true;problem=problemOf(e)}
   delete item.busy;
   draw();
  }
@@ -144,9 +146,10 @@ const iconLabel=text=>`title="${text}" aria-label="${text}"`;
 function head(title,source,extra=''){return `<div class="lg-head"><div><h1>${esc(title)}</h1><div class="meta">${loading?'Обновляю…':esc(stamp(source))}</div></div><div class="actions">${extra}<button class="secondary lg-icon" data-do="refresh" ${iconLabel('Обновить')} ${loading?'disabled':''}>${ICONS.refresh}</button></div></div>`}
 function notice(){
  if(!connected())return '<div class="lg-note">Google Таблицы не подключены. <button data-do="settings">Открыть настройки</button></div>';
+ if(problem==='bad-code')return '<div class="lg-note lg-note-red"><b>Код неверный.</b> Google не пускает к таблицам. <button data-do="settings">Ввести код заново</button></div>';
  if(problem==='old-script')return '<div class="lg-note">Для учёта нужно обновить скрипт Google. Сметы и журнал работают как раньше.</div>';
  if(!navigator.onLine)return '';
- if(problem)return '<div class="lg-note">Google не ответил, новых данных нет. Если повторяется, проверьте код доступа. <button data-do="refresh">Повторить</button> <button data-do="settings">Настройки</button></div>';
+ if(problem)return '<div class="lg-note">Google не ответил, новых данных нет. <button data-do="refresh">Повторить</button> <button data-do="settings">Настройки</button></div>';
  return '';
 }
 function outboxHtml(){
