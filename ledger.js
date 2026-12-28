@@ -170,35 +170,36 @@ function homeHtml(){
   (overview?'<h2 class="lg-title">Деньги сейчас. Нажмите на цифру, чтобы увидеть, из чего она</h2>'+tiles([['Вложено ваших денег',cash(sum('Вложено')),'invested','потрачено больше, чем получено'],['Должны заказчики',cash(sum('Должен заказчик')+sum('Заказчик вернёт')),'due','по утверждённым сметам и покупкам'],['Не оплачено поставщикам',cash(sum('Не оплачено поставщикам')),'unpaid','материалы и подрядчики'],['К выплате рабочим',people?cash(owed):'…','wages',people?`за дни с ${dateText(people.since)}`:'']])+'<h2 class="lg-title">Объекты</h2>'+list.map(objectCard).join(''):emptyText());
 }
 /* ---------- срочное ---------- */
-// Работы лежат в «Работах» объектов, закупки на вкладке «Закупки» общего учёта. Отметка видна сразу, в таблицу уходит как любая запись.
-const urgent={tab:'works',open:'',picking:false,date:'',why:''},UNDO_KEY='mesogi-urgent-undo',BOUGHT='куплено';
+// Работы лежат в «Работах» объектов, закупки и личные дела на вкладке «Срочное» общего учёта: заказчик их не видит. Отметка видна сразу, в таблицу уходит как любая запись.
+const urgent={tab:'works',open:'',picking:false,date:'',why:''},UNDO_KEY='mesogi-urgent-undo',READY='сделано',ERRAND='дело';
 const URGENT_TEXT={
  works:{tab:'Работы',done:'Выполнено',not:'Не выполнено',late:'Не сделано в срок',ready:'Сделано сегодня',why:'Почему не сделано (можно не писать)',add:'Срочная работа',none:'Срочных работ нет.'},
  buys:{tab:'Закупки',done:'Куплено',not:'Не куплено',late:'Не куплено в срок',ready:'Куплено сегодня',why:'Почему не куплено (можно не писать)',add:'Срочная закупка',none:'Срочных закупок нет.'},
 };
 const taskName=name=>String(name||'').replace(/^ЗАДАНИЕ[^:]{0,20}:\s*/,'').replace(/^./,c=>c.toUpperCase());
-const isFinished=x=>x.kind==='works'?x.status==='Выполнено':x.state===BOUGHT;
+const isFinished=x=>x.kind==='works'?x.status==='Выполнено':x.state===READY;
 function applyMark(row,entry){
  const works=row.kind==='works';
- if(entry.act==='done')Object.assign(row,works?{status:'Выполнено',done:1}:{state:BOUGHT},{end:entry.today});
- if(entry.act==='undo')Object.assign(row,works?{status:entry.status,done:entry.done}:{state:'купить'},{end:''});
+ if(entry.act==='done')Object.assign(row,works?{status:'Выполнено',done:1}:{state:READY},{end:entry.today});
+ if(entry.act==='undo')Object.assign(row,works?{status:entry.status,done:entry.done}:{state:'открыто'},{end:''});
  if(entry.act==='move')Object.assign(row,{due:entry.due,moves:num(row.moves)+1},entry.why?{why:entry.why}:{});
  if(entry.act==='drop')row.due='';
 }
 const markOf=(x,entry)=>x.kind==='works'?entry.objectId===x.objectId&&String(entry.no)===String(x.no)&&entry.was===x.name:entry.buyId===x.id;
 const markable=item=>['markWork','markBuy'].includes(item.action);
-const urgentRaw=kind=>kind==='works'?objects().flatMap(o=>(o.urgent||[]).map(w=>Object.assign(w,{kind,objectId:o.id,object:o.title}))):(people?.buys||[]).map(b=>Object.assign(b,{kind,objectId:objects().find(o=>o.title===b.object)?.id||''}));
-function urgentRows(kind){
- return urgentRaw(kind).map(raw=>{
-  const row={...raw,key:kind==='works'?`${raw.objectId}:${raw.no}`:raw.id};
+const urgentItems=()=>(people?.buys||[]).map(b=>Object.assign(b,{kind:b.type===ERRAND?'errands':'buys',objectId:objects().find(o=>o.title===b.object)?.id||''}));
+const urgentRaw=tab=>tab==='buys'?urgentItems().filter(b=>b.kind==='buys'):[...objects().flatMap(o=>(o.urgent||[]).map(w=>Object.assign(w,{kind:'works',objectId:o.id,object:o.title}))),...urgentItems().filter(b=>b.kind==='errands')];
+function urgentRows(tab){
+ return urgentRaw(tab).map(raw=>{
+  const row={...raw,key:raw.kind==='works'?`${raw.objectId}:${raw.no}`:raw.id};
   outbox.filter(i=>i.state==='wait'&&markable(i)&&markOf(row,i.entry)).forEach(i=>applyMark(row,i.entry));
-  if(kind==='buys'&&outbox.some(i=>i.state!=='bad'&&i.action==='addExpense'&&i.entry.buyId===row.id))row.receipt=row.receipt||'отправляется';
+  if(row.kind==='buys'&&outbox.some(i=>i.state!=='bad'&&i.action==='addExpense'&&i.entry.buyId===row.id))row.receipt=row.receipt||'отправляется';
   return row;
  }).filter(x=>/^\d{4}-\d{2}-\d{2}$/.test(x.due)).sort((a,b)=>a.due.localeCompare(b.due));
 }
 // Запись ушла, а свежие данные ещё не пришли: переносим отметку в загруженную копию, иначе строка на миг вернётся.
 function keepMark(item,data){
- if(markable(item)){const row=urgentRaw(item.action==='markWork'?'works':'buys').find(x=>markOf(x,item.entry));if(row)applyMark(row,item.entry)}
+ if(markable(item)){const row=[...urgentRaw('works'),...urgentItems()].find(x=>markOf(x,item.entry));if(row)applyMark(row,item.entry)}
  if(item.action==='addExpense'&&item.entry.buyId){const row=urgentRaw('buys').find(x=>x.id===item.entry.buyId);if(row)row.receipt=data.no||'внесён'}
 }
 const shortDay=iso=>`${iso.slice(8)}.${iso.slice(5,7)}${iso.slice(0,4)===today().slice(0,4)?'':'.'+iso.slice(0,4)}`;
@@ -237,12 +238,12 @@ function mark(x,act,more,label){
 }
 const urgentActions={
  urgenttab:d=>{urgent.tab=d.tab;closeMove();draw()},
- urgentdone:d=>{const x=findUrgent(d.key);if(x.kind==='works')localStorage.setItem(UNDO_KEY,JSON.stringify({...urgentUndo(),[x.key]:{status:x.status,done:x.done}}));mark(x,'done',{today:today()},URGENT_TEXT[x.kind].done)},
+ urgentdone:d=>{const x=findUrgent(d.key);if(x.kind==='works')localStorage.setItem(UNDO_KEY,JSON.stringify({...urgentUndo(),[x.key]:{status:x.status,done:x.done}}));mark(x,'done',{today:today()},URGENT_TEXT[urgent.tab].done)},
  urgentundo:d=>{const x=findUrgent(d.key);mark(x,'undo',x.kind==='works'?{status:'В работе',done:'',...urgentUndo()[x.key]}:{},'Возвращено в срочное')},
  urgentnot:d=>{const same=urgent.open===d.key;closeMove();if(!same)urgent.open=d.key;draw()},
  urgentpick:()=>{urgent.picking=true;urgent.date=dayShift(today(),3);draw()},
  urgentmove:d=>{const due=d.days?dayShift(today(),+d.days):urgent.date;if(!(due>=today()))return toast('Выберите день не раньше сегодняшнего');mark(findUrgent(urgent.open),'move',{due,why:urgent.why.trim()},`Перенесено на ${shortDay(due)}`)},
- urgentdrop:d=>{const x=findUrgent(d.key);if(confirm(x.kind==='works'?`Убрать из срочного: ${urgentTitle(x)}?\nСама работа останется в объекте.`:`Убрать закупку: ${urgentTitle(x)}?`))mark(x,'drop',{},'Убрано из срочного')},
+ urgentdrop:d=>{const x=findUrgent(d.key);if(confirm(x.kind==='works'?`Убрать из срочного: ${urgentTitle(x)}?\nСама работа останется в объекте.`:`Убрать совсем: ${urgentTitle(x)}?`))mark(x,'drop',{},'Убрано из срочного')},
  urgentreceipt:d=>{const x=findUrgent(d.key);openEntry('expense',{objectId:x.objectId,sub:x.sub,what:urgentTitle(x),buyId:x.id})},
  urgentadd:()=>urgent.tab==='works'?urgentWorkForm():urgentBuyForm(),
 };
@@ -250,21 +251,22 @@ const placeFields=()=>{const list=active().filter(o=>!o.problem),last=localStora
 const subPick='<label id="subField">Подобъект<select name="sub" required></select></label>';
 const dueField=label=>field(label,`<input name="due" type="date" min="${today()}" value="${dayShift(today(),1)}" required>`);
 function urgentWorkForm(){
- const NEW='#new',workers=Object.keys(people?.rates||{});
- openForm('Срочная работа',placeFields()+field('Работа','<select name="work"></select>')+`<label id="urgentName">Что сделать<input name="name" autocomplete="off"></label>`+subPick+`<div class="grid2 keep2">${dueField('Сделать до')}${field('Кто делает',`<input name="who" list="whoHints" autocomplete="off"><datalist id="whoHints">${['Олег',...workers].map(w=>`<option value="${esc(w)}"></option>`).join('')}</datalist>`)}</div>`,
+ const NEW='#new',OWN='#own',workers=Object.keys(people?.rates||{});
+ openForm('Срочная работа',placeFields()+field('Работа','<select name="work"></select>')+`<label id="urgentName">Что сделать<input name="name" autocomplete="off"></label>`+subPick+`<div class="grid2 keep2">${dueField('Сделать до')}${`<label id="urgentWho">Кто делает<input name="who" list="whoHints" autocomplete="off"><datalist id="whoHints">${['Олег',...workers].map(w=>`<option value="${esc(w)}"></option>`).join('')}</datalist></label>`}</div>`,
   async v=>{
-   const o=byObject(v.objectId),who=v.who.trim();localStorage.setItem('mesogi-last-object',o.id);
+   const o=byObject(v.objectId),who=(v.who||'').trim();localStorage.setItem('mesogi-last-object',o.id);
+   if(v.work===OWN){if(!v.name.trim())return toast('Напишите, что сделать');if(await enqueue('addBuy',{type:ERRAND,objectId:o.id,sub:'',what:v.name.trim(),due:v.due},`Дело до ${shortDay(v.due)}: ${v.name.trim()}`))closeModals();return}
    if(v.work===NEW){if(!v.name.trim())return toast('Напишите, что сделать');if(await enqueue('addWork',{objectId:o.id,sub:v.sub,name:v.name.trim(),status:'Не начато',due:v.due,who},`Срочная работа до ${shortDay(v.due)}: ${v.name.trim()}`))closeModals();return}
    const w=details[o.id].works.find(x=>x.row===+v.work);
    if(await enqueue('markWork',{objectId:o.id,no:w.no,was:w.name,act:'set',due:v.due,...(who?{who}:{})},`Срочная работа до ${shortDay(v.due)}: ${taskName(w.name)}`))closeModals();
   },'Добавить');
  const mine=form,object=entryBody.querySelector('[name=objectId]'),work=entryBody.querySelector('[name=work]'),sub=entryBody.querySelector('[name=sub]'),name=$('#urgentName');
- const toggle=()=>{const fresh=work.value===NEW;name.hidden=$('#subField').hidden=!fresh;name.querySelector('input').required=fresh;sub.disabled=!fresh};
+ const toggle=()=>{const fresh=work.value===NEW,own=work.value===OWN;name.hidden=!fresh&&!own;name.querySelector('input').required=fresh||own;$('#subField').hidden=sub.disabled=!fresh;$('#urgentWho').hidden=own};
  const fill=()=>{
   const o=byObject(object.value),shut=o.subs.filter(s=>s.status==='закрыто').map(s=>s.name),was=work.value,due=new Set((o.urgent||[]).map(u=>String(u.no)));
   const left=(details[object.value]?.works||[]).filter(w=>!['Выполнено','Отменено'].includes(w.status)&&!shut.includes(w.sub)&&!due.has(String(w.no))),isTask=w=>taskName(w.name)!==upper(String(w.name));
   const group=(title,rows)=>rows.length?`<optgroup label="${esc(title)}">${rows.map(w=>`<option value="${w.row}">${esc(taskName(w.name))}</option>`).join('')}</optgroup>`:'';
-  work.innerHTML=`<option value="${NEW}">+ Новая работа</option>`+group('Задания',left.filter(isTask))+[...new Set(left.filter(w=>!isTask(w)).map(w=>w.sub))].map(s=>group(s,left.filter(w=>w.sub===s&&!isTask(w)))).join('');
+  work.innerHTML=`<option value="${NEW}">+ Новая работа в объект</option><option value="${OWN}">+ Моё дело, заказчик не увидит</option>`+group('Задания',left.filter(isTask))+[...new Set(left.filter(w=>!isTask(w)).map(w=>w.sub))].map(s=>group(s,left.filter(w=>w.sub===s&&!isTask(w)))).join('');
   if([...work.options].some(x=>x.value===was))work.value=was;
   toggle();
  };
@@ -700,7 +702,7 @@ const estimateActions={
 
 /* ---------- инструкция ---------- */
 const HELP=[
- ['Срочное',['Первый блок на «Главной»: <b>работы</b> и <b>закупки</b> со сроком. Просроченное стоит сверху красным.','<b>Сделали или купили.</b> Нажмите «Выполнено» или «Куплено». До конца дня отметку можно вернуть.','<b>Не успели.</b> Нажмите «Не выполнено» или «Не куплено» и выберите новый день. ERP считает, сколько раз переносили.','<b>Чек.</b> После «Куплено» нажмите «+ Внести чек»: объект и название уже заполнены. Без чека закупка в расходы не идёт.','<b>Добавить.</b> «+ Срочная работа»: выберите работу из списка объекта или напишите новую.']],
+ ['Срочное',['Первый блок на «Главной»: <b>работы</b> и <b>закупки</b> со сроком. Просроченное стоит сверху красным.','<b>Сделали или купили.</b> Нажмите «Выполнено» или «Куплено». До конца дня отметку можно вернуть.','<b>Не успели.</b> Нажмите «Не выполнено» или «Не куплено» и выберите новый день. ERP считает, сколько раз переносили.','<b>Чек.</b> После «Куплено» нажмите «+ Внести чек»: объект и название уже заполнены. Без чека закупка в расходы не идёт.','<b>Добавить.</b> «+ Срочная работа»: выберите работу из списка объекта или напишите новую. Для своих дел, например «взять дрель», выберите «Моё дело»: в работы объекта и в отчёт заказчику оно не попадёт.']],
  ['Каждый день',['<b>Купили что-то.</b> Кнопка «+ Чек» внизу. Сфотографируйте чек, впишите сумму и магазин, выберите объект и работу. Нажмите «Внести».','<b>Рабочий отработал день.</b> Главная, «+ Рабочий день». Выберите рабочего, часы и работу. Ставка подставится сама.','<b>План на завтра.</b> Главная, «+ Запланировать день». В расходы он не идёт. Вечером нажмите «Отработан», и день запишется. «Изменить», если часы другие, «Не вышел», если рабочего не было.','<b>Отдали деньги рабочему.</b> Главная, «+ Выплата».','<b>Заказчик заплатил.</b> Главная, «+ Приход денег».']],
  ['Посмотреть деньги',['На «Главной» четыре цифры. Нажмите на любую, откроется список, из чего она сложилась. Нажмите на строку списка, откроется сама работа: чеки, дни рабочих и оплаты.','<b>Вложено ваших денег:</b> работы, где вы потратили больше, чем получили.','<b>Должны заказчики:</b> утверждённая смета минус оплаты, плюс покупки за заказчика.','<b>Не оплачено поставщикам:</b> счета, которые ещё не закрыты. Оплатили, нажмите «Оплачено».','<b>К выплате рабочим:</b> кому сколько и за какие дни.']],
  ['Объект',['«Объекты», выберите объект. Нажмите на работу, увидите её состав и расходы.','<b>Цена заказчику.</b> Нажмите на строку внутри работы, впишите количество и цену. Пока цены нет, в смете стоит «черновик» или «нет сметы», и прибыль не считается.','<b>Готовность.</b> «Журнал работ», «Что сделано»: нажмите на работу, впишите «Готово, %». Без него промежуточный отчёт считает работу за 0%.']],

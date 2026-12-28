@@ -357,9 +357,9 @@ const PLAN_TAB = 'План', PLAN_OPEN = 'план';
 const PLAN_FIELDS = { 'Дата': 'date', 'Рабочий': 'worker', 'Объект': 'object', 'Подобъект': 'sub', 'Часов': 'hours', 'Что делать': 'what', 'Состояние': 'state', 'ID': 'id' };
 // Срочная работа это та же строка «Работ», у которой заполнен срок. Столбцы появятся, когда срок поставят первый раз.
 const URGENT_FIELDS = { 'Конец': 'end', 'Срочно до': 'due', 'Кто делает': 'who', 'Перенесено, раз': 'moves', 'Почему перенесли': 'why' };
-// Закупки в расходы не идут: деньги появляются только из чека.
-const BUY_TAB = 'Закупки', BUY_OPEN = 'купить', BUY_DONE = 'куплено', BUY_DROPPED = 'отменено';
-const BUY_FIELDS = { 'Купить до': 'due', 'Что купить': 'what', 'Кол-во': 'qty', 'Объект': 'object', 'Подобъект': 'sub', 'Примерно, €': 'approx', 'Заметка': 'note', 'Состояние': 'state', 'Куплено': 'end', 'Чек': 'receipt', 'Перенесено, раз': 'moves', 'Почему перенесли': 'why', 'ID': 'id' };
+// Срочные закупки и личные дела владельца. В работы объекта и в отчёт заказчику они не попадают, в расходы идёт только чек.
+const BUY_TAB = 'Срочное', BUY_KINDS = ['закупка', 'дело'], BUY_OPEN = 'открыто', BUY_DONE = 'сделано', BUY_DROPPED = 'отменено';
+const BUY_FIELDS = { 'Срок': 'due', 'Вид': 'type', 'Что': 'what', 'Кол-во': 'qty', 'Объект': 'object', 'Подобъект': 'sub', 'Примерно, €': 'approx', 'Заметка': 'note', 'Состояние': 'state', 'Сделано': 'end', 'Чек': 'receipt', 'Перенесено, раз': 'moves', 'Почему перенесли': 'why', 'ID': 'id' };
 const PAYOUT_FIELDS = { 'Дата': 'date', 'Рабочий': 'worker', 'Сумма, €': 'sum', 'За какой период': 'period', 'Подпись есть': 'signed' };
 
 // Ошибка в данных возвращается текстом для экрана, а не падением скрипта.
@@ -863,19 +863,21 @@ function openBuys_(table) {
   return table ? table.rows.filter(r => r.state === BUY_OPEN || r.state === BUY_DONE && String(r.end) >= since) : [];
 }
 function addBuy_(entry) {
-  if (!String(entry.what || '').trim()) fail_('Напишите, что купить');
-  const due = dateSerial_(entry.due), summary = requireSub_(openObject_(entry.objectId), entry.sub), table = ownTab_(openTitled_(GENERAL_TITLE), BUY_TAB, BUY_FIELDS);
-  const what = String(entry.what).trim(), same = table.rows.filter(r => r.state === BUY_OPEN && r.object === summary.title && String(r.what).trim().toLowerCase() === what.toLowerCase());
+  const type = entry.type || BUY_KINDS[0];
+  if (BUY_KINDS.indexOf(type) < 0) fail_('Неизвестный вид, обновите приложение');
+  if (!String(entry.what || '').trim()) fail_('Напишите, что нужно сделать или купить');
+  const due = dateSerial_(entry.due), spreadsheet = openObject_(entry.objectId), summary = entry.sub ? requireSub_(spreadsheet, entry.sub) : readSummary_(spreadsheet), table = ownTab_(openTitled_(GENERAL_TITLE), BUY_TAB, BUY_FIELDS);
+  const what = String(entry.what).trim(), same = table.rows.filter(r => r.state === BUY_OPEN && r.type === type && r.object === summary.title && String(r.what).trim().toLowerCase() === what.toLowerCase());
   if (same.length && !entry.force) return { duplicates: same.map(r => ({ where: BUY_TAB, no: 'строка ' + r.row, date: r.due, supplier: r.sub, what: r.what + (r.qty ? ', ' + r.qty : ''), sum: number_(r.approx) })) };
   const row = appendRow_(table, {
-    due: due, what: what, qty: String(entry.qty || '').trim(), object: summary.title, sub: entry.sub, approx: number_(entry.approx) || '',
+    due: due, type: type, what: what, qty: String(entry.qty || '').trim(), object: summary.title, sub: entry.sub || '', approx: number_(entry.approx) || '',
     note: String(entry.note || '').trim(), state: BUY_OPEN, id: entry.id
   });
   return rememberEntry_(entry.id, { ok: true, no: '', row: row });
 }
 function buyRow_(id) {
   const table = table_(openTitled_(GENERAL_TITLE), BUY_TAB, BUY_FIELDS), row = table.rows.find(r => r.id === id);
-  if (!row) fail_('Этой закупки нет в таблице. Обновите главную');
+  if (!row) fail_('Этой записи нет в таблице. Обновите главную');
   return { table: table, row: row };
 }
 function markBuy_(entry) {
