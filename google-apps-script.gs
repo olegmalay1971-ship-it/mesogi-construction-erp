@@ -330,7 +330,8 @@ const LEDGER_ACTIONS = {
   addExpense: addExpense_, addDay: addDay_, addPayout: addPayout_, addIncome: addIncome_,
   addWork: addWork_, updateWork: updateWork_, setPaid: setPaid_,
   saveEstimate: saveEstimate_, approveEstimate: approveEstimate_, reopenEstimate: reopenEstimate_, addObject: addObject_,
-  addPlan: addPlan_, cancelPlan: cancelPlan_, markWork: markWork_, addBuy: addBuy_, markBuy: markBuy_
+  addPlan: addPlan_, cancelPlan: cancelPlan_, markWork: markWork_, addBuy: addBuy_, markBuy: markBuy_,
+  saveStages: saveStages_, markStage: markStage_, addIdea: addIdea_, updateIdea: updateIdea_
 };
 const LEDGER_READS = ['check', 'ledgers', 'ledger', 'people'];
 const SUMMARY_FIELDS = {
@@ -347,14 +348,20 @@ const ESTIMATES_TAB = 'Сметы', ESTIMATE_LINES_TAB = 'Сметы, строк
 const ESTIMATE_FIELDS = { 'ID': 'id', 'Подобъект': 'sub', 'Смета': 'title', 'Состояние': 'state', 'Цены в строках': 'basis', 'Наценка': 'markup', 'Заказчику, €': 'total', 'Условия для заказчика': 'terms', 'Примечание': 'note', 'Обновлено': 'updated' };
 const ESTIMATE_LINE_FIELDS = { 'ID сметы': 'id', 'Раздел': 'section', 'Работа': 'name', 'Ед.': 'unit', 'Кол-во': 'qty', 'Цена, €': 'price', 'Сумма, €': 'sum', 'Примечание': 'note' };
 const EXPENSE_FIELDS = { '№ чека': 'no', 'Дата': 'date', 'Подобъект': 'sub', 'Тип': 'type', 'Поставщик': 'supplier', 'За что': 'what', 'Сумма с НДС, €': 'sum', 'Кто платил': 'payer', 'Оплачено': 'paid', 'Откуда': 'source' };
-const DAY_FIELDS = { '№': 'no', 'Дата': 'date', 'Рабочий': 'worker', 'Подобъект': 'sub', 'Что делал': 'what', 'Дней': 'days', 'Ставка, €': 'rate', 'Сумма, €': 'sum' };
+const DAY_FIELDS = { '№': 'no', 'Дата': 'date', 'Рабочий': 'worker', 'Подобъект': 'sub', 'Что делал': 'what', 'Дней': 'days', 'Ставка, €': 'rate', 'Сумма, €': 'sum', 'Этап': 'stage' };
 const INCOME_FIELDS = { '№': 'no', 'Дата': 'date', 'Подобъект': 'sub', 'От кого': 'from', 'За что': 'what', 'Сумма, €': 'sum', 'Откуда': 'source' };
 const CLIENT_BUY_FIELDS = { '№': 'no', 'Дата': 'date', 'Кому заплатили': 'supplier', 'За что': 'what', 'Заплачено вами, €': 'sum', 'Вернул заказчик, €': 'returned', 'Откуда': 'source' };
 const TOOL_FIELDS = { 'Дата': 'date', 'Магазин': 'supplier', 'Что купили': 'what', 'Сумма с НДС, €': 'sum', 'Откуда': 'source' };
 const TIMESHEET_FIELDS = { 'Дата': 'date', 'Рабочий': 'worker', 'Объект': 'object', 'Подобъект': 'sub', 'Часов': 'hours', 'Дней': 'days', 'Ставка, €': 'rate', 'Начислено, €': 'sum', 'Что делал': 'what' };
 // План дней лежит отдельно от «Табеля» и в расходы не идёт, пока день не отработан.
 const PLAN_TAB = 'План', PLAN_OPEN = 'план';
-const PLAN_FIELDS = { 'Дата': 'date', 'Рабочий': 'worker', 'Объект': 'object', 'Подобъект': 'sub', 'Часов': 'hours', 'Что делать': 'what', 'Состояние': 'state', 'ID': 'id' };
+const PLAN_FIELDS = { 'Дата': 'date', 'Рабочий': 'worker', 'Объект': 'object', 'Подобъект': 'sub', 'Часов': 'hours', 'Что делать': 'what', 'Состояние': 'state', 'ID': 'id', 'Этап': 'stage' };
+// Этапы одной работы по порядку. Вкладка «График» в таблицах уже занята планом от руки, её не трогаем. Время этапа считается из дней рабочих, у которых он указан.
+const STAGE_TAB = 'Этапы работ', STAGE_STATES = ['не начат', 'идёт', 'готово'], STAGE_DROPPED = 'убран';
+const STAGE_FIELDS = { 'Подобъект': 'sub', 'Порядок': 'order', 'Этап': 'name', 'Состояние': 'state', 'Начало': 'start', 'Конец': 'end', 'ID': 'id' };
+// «В планах»: о работе знают, но срок, исполнитель и способ не решены. В «Работы» и отчёт заказчику она не попадает.
+const IDEA_TAB = 'В планах', IDEA_OPEN = 'в планах', IDEA_PLACED = 'поставлена в работу', IDEA_DROPPED = 'убрана';
+const IDEA_FIELDS = { 'Записано': 'date', 'Что сделать': 'what', 'Подобъект': 'sub', 'Обсуждено до конца': 'agreed', 'Кто знает, с кем обсудить': 'who', 'Заметка': 'note', 'Состояние': 'state', 'ID': 'id' };
 // Срочная работа это та же строка «Работ», у которой заполнен срок. Столбцы появятся, когда срок поставят первый раз.
 const URGENT_FIELDS = { 'Конец': 'end', 'Срочно до': 'due', 'Кто делает': 'who', 'Перенесено, раз': 'moves', 'Почему перенесли': 'why' };
 // Срочные закупки и личные дела владельца. В работы объекта и в отчёт заказчику они не попадают, в расходы идёт только чек.
@@ -512,7 +519,7 @@ function setCells_(table, row, entry) {
     const cell = table.sheet.getRange(row, table.columns[key] + 1), value = entry[key];
     if (typeof value === 'function') cell.setFormula(value(row));
     else cell.setValue(plain_(value));
-    if (['date', 'due', 'end'].indexOf(key) >= 0) cell.setNumberFormat('dd.MM.yyyy');
+    if (['date', 'due', 'start', 'end'].indexOf(key) >= 0) cell.setNumberFormat('dd.MM.yyyy');
   });
 }
 // Текст с телефона, начинающийся с «=», «+» или «@», не должен стать формулой.
@@ -571,6 +578,8 @@ function readLedger_(request) {
     works: rows('Работы', WORK_FIELDS), expenses: rows('Расходы', EXPENSE_FIELDS), days: rows('Рабочие', DAY_FIELDS),
     income: rows('Поступления', INCOME_FIELDS), clientBuys: rows('За заказчика', CLIENT_BUY_FIELDS, true),
     estimates: readEstimates_(spreadsheet),
+    stages: rows(STAGE_TAB, STAGE_FIELDS, true).filter(r => r.state !== STAGE_DROPPED).sort((a, b) => number_(a.order) - number_(b.order)),
+    ideas: rows(IDEA_TAB, IDEA_FIELDS, true).filter(r => r.state === IDEA_OPEN),
     hasClientBuys: !!spreadsheet.getSheetByName('За заказчика')
   }, readSummary_(spreadsheet));
 }
@@ -696,7 +705,7 @@ function addDay_(entry) {
   const general = openTitled_(GENERAL_TITLE), rate = rateOn_(rates_(general), entry.worker, entry.date);
   if (!rate) fail_('У рабочего «' + entry.worker + '» нет ставки на эту дату');
   const spreadsheet = openObject_(entry.objectId), summary = requireSub_(spreadsheet, entry.sub);
-  const timesheet = table_(general, 'Табель', TIMESHEET_FIELDS), days = table_(spreadsheet, 'Рабочие', DAY_FIELDS);
+  const timesheet = table_(general, 'Табель', TIMESHEET_FIELDS), days = entry.stage ? widerTable_(spreadsheet, 'Рабочие', DAY_FIELDS, ['Этап']) : table_(spreadsheet, 'Рабочие', DAY_FIELDS);
   const half = knownEntry_(entry.id);
   if (!entry.force && !half) {
     const same = timesheet.rows.filter(r => r.worker === entry.worker && r.date === entry.date);
@@ -715,7 +724,7 @@ function addDay_(entry) {
   }
   const no = nextNumber_(days.rows);
   const row = appendRow_(days, {
-    no: no, date: date, worker: entry.worker, sub: entry.sub, what: entry.what || '', days: hours / 8, rate: rate,
+    no: no, date: date, worker: entry.worker, sub: entry.sub, what: entry.what || '', days: hours / 8, rate: rate, stage: entry.stage || '',
     sum: r => '=' + letter_(days, 'days') + r + '*' + letter_(days, 'rate') + r
   });
   return rememberEntry_(entry.id, { ok: true, no: String(no), row: row, sum: round2_(hours / 8 * rate) });
@@ -741,14 +750,15 @@ function addPlan_(entry) {
   const general = openTitled_(GENERAL_TITLE);
   if (!rateOn_(rates_(general), entry.worker, entry.date)) fail_('У рабочего «' + entry.worker + '» нет ставки на эту дату');
   const summary = requireSub_(openObject_(entry.objectId), entry.sub);
-  const table = ownTab_(general, PLAN_TAB, PLAN_FIELDS);
+  let table = ownTab_(general, PLAN_TAB, PLAN_FIELDS);
+  if (entry.stage) table = widerTable_(general, PLAN_TAB, PLAN_FIELDS, ['Этап']);
   if (!entry.force) {
     const same = openPlans_(table).filter(r => r.worker === entry.worker && r.date === entry.date);
     const total = same.reduce((s, r) => s + number_(r.hours), 0) + hours;
     if (same.length && (total > 8 || same.some(r => r.sub === entry.sub)))
       return { duplicates: same.map(r => ({ where: PLAN_TAB, no: 'строка ' + r.row, date: r.date, supplier: r.worker, what: r.sub + ', ' + number_(r.hours) + ' ч', sum: 0 })) };
   }
-  const row = appendRow_(table, { date: date, worker: entry.worker, object: summary.title, sub: entry.sub, hours: hours, what: entry.what || '', state: PLAN_OPEN, id: entry.id });
+  const row = appendRow_(table, { date: date, worker: entry.worker, object: summary.title, sub: entry.sub, hours: hours, what: entry.what || '', state: PLAN_OPEN, id: entry.id, stage: entry.stage || '' });
   return rememberEntry_(entry.id, { ok: true, no: '', row: row });
 }
 function cancelPlan_(entry) {
@@ -798,11 +808,12 @@ function addWork_(entry) {
   const spreadsheet = openObject_(entry.objectId);
   requireSub_(spreadsheet, entry.sub);
   if (!String(entry.name || '').trim()) fail_('Напишите, какая работа');
-  const table = entry.due ? urgentTable_(spreadsheet) : table_(spreadsheet, 'Работы', WORK_FIELDS), no = nextNumber_(table.rows);
+  const table = entry.due || entry.who ? urgentTable_(spreadsheet) : table_(spreadsheet, 'Работы', WORK_FIELDS), no = nextNumber_(table.rows);
   const same = table.rows.filter(r => r.sub === entry.sub && String(r.name).trim().toLowerCase() === String(entry.name).trim().toLowerCase());
   if (same.length && !entry.force) return { duplicates: same.map(r => ({ where: 'Работы', no: '№ ' + r.no, date: '', supplier: r.sub, what: String(r.name), sum: euro_(r.sum) })) };
   const sum = letter_(table, 'sum'), done = letter_(table, 'done');
   const row = appendRow_(table, Object.assign({ no: no, sub: entry.sub, doneSum: r => '=IF(' + sum + r + '="",0,' + sum + r + '*' + done + r + ')' }, workCells_(table, entry)));
+  if (entry.ideaId) placeIdea_(spreadsheet, entry.ideaId);
   return rememberEntry_(entry.id, { ok: true, no: String(no), row: row });
 }
 // Меняем только присланные ячейки. Строку находим по номеру и названию: пока телефон был без связи, таблицу могли отсортировать.
@@ -816,15 +827,16 @@ function updateWork_(entry) {
 }
 
 /* ---------- срочные работы и закупки ---------- */
-function urgentTable_(spreadsheet) {
-  const fields = Object.assign({}, WORK_FIELDS, URGENT_FIELDS), table = table_(spreadsheet, 'Работы', fields);
-  const missing = Object.keys(URGENT_FIELDS).filter(t => table.columns[URGENT_FIELDS[t]] === undefined);
+function urgentTable_(spreadsheet) { return widerTable_(spreadsheet, 'Работы', Object.assign({}, WORK_FIELDS, URGENT_FIELDS), Object.keys(URGENT_FIELDS)); }
+// Недостающие столбцы дописываем справа: прежние столбцы и формулы остаются на местах.
+function widerTable_(spreadsheet, name, fields, titles) {
+  const table = table_(spreadsheet, name, fields), missing = titles.filter(t => table.columns[fields[t]] === undefined);
   if (!missing.length) return table;
   const sheet = table.sheet, first = sheet.getLastColumn() + 1, extra = first + missing.length - 1 - sheet.getMaxColumns();
   if (extra > 0) sheet.insertColumnsAfter(sheet.getMaxColumns(), extra);
   sheet.getRange(table.headRow, 1).copyTo(sheet.getRange(table.headRow, first, 1, missing.length), { formatOnly: true });
   sheet.getRange(table.headRow, first, 1, missing.length).setValues([missing]);
-  return table_(spreadsheet, 'Работы', fields);
+  return table_(spreadsheet, name, fields);
 }
 // Сделанное отдаём ещё сутки: до конца дня отметку можно вернуть.
 function lately_() { return Utilities.formatDate(new Date(Date.now() - 86400000), Session.getScriptTimeZone(), 'yyyy-MM-dd'); }
@@ -896,6 +908,62 @@ function markBuy_(entry) {
 function receiptForBuy_(id, no) {
   const table = table_(openTitled_(GENERAL_TITLE), BUY_TAB, BUY_FIELDS, true), row = table && table.rows.find(r => r.id === id);
   if (row) setCells_(table, row.row, { receipt: String(no) });
+}
+/* ---------- график работы и планы ---------- */
+// Присылают весь список этапов работы по порядку. Старые строки узнаём по ID, лишние помечаем убранными.
+function saveStages_(entry) {
+  const spreadsheet = openObject_(entry.objectId), names = (entry.stages || []).map(s => String(s.name || '').trim());
+  requireSub_(spreadsheet, entry.sub);
+  if (names.some(n => !n)) fail_('У этапа нет названия');
+  if (new Set(names.map(n => n.toLowerCase())).size < names.length) fail_('Два этапа называются одинаково');
+  const table = ownTab_(spreadsheet, STAGE_TAB, STAGE_FIELDS), mine = table.rows.filter(r => r.sub === entry.sub && r.state !== STAGE_DROPPED), renamed = {}, kept = {}, fresh = [];
+  entry.stages.forEach((s, i) => {
+    const row = s.id && mine.find(r => r.id === s.id), order = i + 1;
+    if (!row) return fresh.push({ sub: entry.sub, order: order, name: names[i], state: STAGE_STATES[0], id: entry.id + '-' + order });
+    kept[row.id] = true;
+    if (row.name !== names[i]) renamed[row.name] = names[i];
+    if (row.name !== names[i] || number_(row.order) !== order) setCells_(table, row.row, { name: names[i], order: order });
+  });
+  mine.filter(r => !kept[r.id]).forEach(r => setCells_(table, r.row, { state: STAGE_DROPPED }));
+  fresh.forEach(row => appendRow_(table, row));
+  if (Object.keys(renamed).length) {
+    const days = table_(spreadsheet, 'Рабочие', DAY_FIELDS);
+    if (days.columns.stage !== undefined) days.rows.filter(r => r.sub === entry.sub && renamed[r.stage]).forEach(r => setCells_(days, r.row, { stage: renamed[r.stage] }));
+  }
+  if (entry.ideaId) placeIdea_(spreadsheet, entry.ideaId);
+  return rememberEntry_(entry.id, { ok: true, no: '' });
+}
+function markStage_(entry) {
+  const table = table_(openObject_(entry.objectId), STAGE_TAB, STAGE_FIELDS), row = table.rows.find(r => r.id === entry.stageId && r.state !== STAGE_DROPPED);
+  if (!row) fail_('Этого этапа уже нет. Обновите работу');
+  if (STAGE_STATES.indexOf(entry.state) < 0) fail_('Неизвестное состояние этапа, обновите приложение');
+  if (entry.start && entry.end && entry.end < entry.start) fail_('Конец этапа раньше начала');
+  setCells_(table, row.row, { state: entry.state, start: entry.start ? dateSerial_(entry.start) : '', end: entry.end ? dateSerial_(entry.end) : '' });
+  return rememberEntry_(entry.id, { ok: true, no: '', row: row.row });
+}
+function ideaCells_(entry) {
+  if (!String(entry.what || '').trim()) fail_('Напишите, что нужно сделать');
+  return { what: String(entry.what).trim(), sub: entry.sub || '', agreed: entry.agreed ? 'да' : 'нет', who: String(entry.who || '').trim(), note: String(entry.note || '').trim() };
+}
+function addIdea_(entry) {
+  const spreadsheet = openObject_(entry.objectId), cells = ideaCells_(entry);
+  if (entry.sub) requireSub_(spreadsheet, entry.sub);
+  const table = ownTab_(spreadsheet, IDEA_TAB, IDEA_FIELDS), same = table.rows.filter(r => r.state === IDEA_OPEN && String(r.what).trim().toLowerCase() === cells.what.toLowerCase());
+  if (same.length && !entry.force) return { duplicates: same.map(r => ({ where: IDEA_TAB, no: 'строка ' + r.row, date: r.date, supplier: r.sub, what: r.what, sum: 0 })) };
+  const row = appendRow_(table, Object.assign({ date: dateSerial_(entry.today), state: IDEA_OPEN, id: entry.id }, cells));
+  return rememberEntry_(entry.id, { ok: true, no: '', row: row });
+}
+function updateIdea_(entry) {
+  const spreadsheet = openObject_(entry.objectId), table = table_(spreadsheet, IDEA_TAB, IDEA_FIELDS), row = table.rows.find(r => r.id === entry.ideaId && r.state === IDEA_OPEN);
+  if (!row) fail_('Этой записи уже нет «В планах». Обновите страницу');
+  if (!entry.drop && entry.sub && entry.sub !== row.sub) requireSub_(spreadsheet, entry.sub);
+  setCells_(table, row.row, entry.drop ? { state: IDEA_DROPPED } : ideaCells_(entry));
+  return rememberEntry_(entry.id, { ok: true, no: '', row: row.row });
+}
+// Работа уже записана, поэтому пропавшая строка плана её не отменяет.
+function placeIdea_(spreadsheet, id) {
+  const table = table_(spreadsheet, IDEA_TAB, IDEA_FIELDS, true), row = table && table.rows.find(r => r.id === id);
+  if (row) setCells_(table, row.row, { state: IDEA_PLACED });
 }
 function setPaid_(entry) {
   const table = table_(openObject_(entry.objectId), 'Расходы', EXPENSE_FIELDS);
