@@ -330,7 +330,7 @@ const LEDGER_ACTIONS = {
   addExpense: addExpense_, addDay: addDay_, addPayout: addPayout_, addIncome: addIncome_,
   addWork: addWork_, updateWork: updateWork_, setPaid: setPaid_,
   saveEstimate: saveEstimate_, approveEstimate: approveEstimate_, reopenEstimate: reopenEstimate_, addObject: addObject_,
-  addPlan: addPlan_, cancelPlan: cancelPlan_
+  addPlan: addPlan_, cancelPlan: cancelPlan_, markWork: markWork_, addBuy: addBuy_, markBuy: markBuy_
 };
 const LEDGER_READS = ['check', 'ledgers', 'ledger', 'people'];
 const SUMMARY_FIELDS = {
@@ -355,6 +355,11 @@ const TIMESHEET_FIELDS = { 'Дата': 'date', 'Рабочий': 'worker', 'Об
 // План дней лежит отдельно от «Табеля» и в расходы не идёт, пока день не отработан.
 const PLAN_TAB = 'План', PLAN_OPEN = 'план';
 const PLAN_FIELDS = { 'Дата': 'date', 'Рабочий': 'worker', 'Объект': 'object', 'Подобъект': 'sub', 'Часов': 'hours', 'Что делать': 'what', 'Состояние': 'state', 'ID': 'id' };
+// Срочная работа это та же строка «Работ», у которой заполнен срок. Столбцы появятся, когда срок поставят первый раз.
+const URGENT_FIELDS = { 'Конец': 'end', 'Срочно до': 'due', 'Кто делает': 'who', 'Перенесено, раз': 'moves', 'Почему перенесли': 'why' };
+// Закупки в расходы не идут: деньги появляются только из чека.
+const BUY_TAB = 'Закупки', BUY_OPEN = 'купить', BUY_DONE = 'куплено', BUY_DROPPED = 'отменено';
+const BUY_FIELDS = { 'Купить до': 'due', 'Что купить': 'what', 'Кол-во': 'qty', 'Объект': 'object', 'Подобъект': 'sub', 'Примерно, €': 'approx', 'Заметка': 'note', 'Состояние': 'state', 'Куплено': 'end', 'Чек': 'receipt', 'Перенесено, раз': 'moves', 'Почему перенесли': 'why', 'ID': 'id' };
 const PAYOUT_FIELDS = { 'Дата': 'date', 'Рабочий': 'worker', 'Сумма, €': 'sum', 'За какой период': 'period', 'Подпись есть': 'signed' };
 
 // Ошибка в данных возвращается текстом для экрана, а не падением скрипта.
@@ -507,7 +512,7 @@ function setCells_(table, row, entry) {
     const cell = table.sheet.getRange(row, table.columns[key] + 1), value = entry[key];
     if (typeof value === 'function') cell.setFormula(value(row));
     else cell.setValue(plain_(value));
-    if (key === 'date') cell.setNumberFormat('dd.MM.yyyy');
+    if (['date', 'due', 'end'].indexOf(key) >= 0) cell.setNumberFormat('dd.MM.yyyy');
   });
 }
 // Текст с телефона, начинающийся с «=», «+» или «@», не должен стать формулой.
@@ -550,7 +555,10 @@ function readLedgers_() {
   return {
     ok: true, updatedAt: new Date().toISOString(),
     objects: objectFiles_().map(file => {
-      try { return Object.assign({ id: file.id }, readSummary_(SpreadsheetApp.openById(file.id))); }
+      try {
+        const spreadsheet = SpreadsheetApp.openById(file.id), summary = readSummary_(spreadsheet);
+        return Object.assign({ id: file.id, urgent: urgentWorks_(spreadsheet, summary) }, summary);
+      }
       catch (e) { return { id: file.id, title: file.title.slice(LEDGER_PREFIX.length), problem: String(e.message || e), tiles: [], subs: [], split: [] }; }
     })
   };
@@ -587,7 +595,8 @@ function readPeople_() {
     owed: owed.filter(r => r.worker !== 'Итого'),
     timesheet: table_(general, 'Табель', TIMESHEET_FIELDS).rows.sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 200),
     payouts: table_(general, 'Выплаты', PAYOUT_FIELDS).rows,
-    plans: openPlans_(table_(general, PLAN_TAB, PLAN_FIELDS, true))
+    plans: openPlans_(table_(general, PLAN_TAB, PLAN_FIELDS, true)),
+    buys: openBuys_(table_(general, BUY_TAB, BUY_FIELDS, true))
   };
 }
 
@@ -665,6 +674,7 @@ function addExpense_(entry) {
   });
   const result = rememberEntry_(entry.id, { ok: true, no: String(no), row: row });
   if (place === 'clientBuy') addUnpaidClientBuy_(spreadsheet, table, row);
+  if (entry.buyId) receiptForBuy_(entry.buyId, no || 'внесён');
   return result;
 }
 // Правило Олега: покупка за заказчика сразу видна и во вкладке «Доп. расходы неоплаченные», ссылками на «За заказчика».
@@ -710,6 +720,15 @@ function addDay_(entry) {
   });
   return rememberEntry_(entry.id, { ok: true, no: String(no), row: row, sum: round2_(hours / 8 * rate) });
 }
+// Вкладка, которую ERP заводит сама при первой записи.
+function ownTab_(spreadsheet, name, fields) {
+  if (!spreadsheet.getSheetByName(name)) {
+    const sheet = spreadsheet.insertSheet(name), headers = Object.keys(fields);
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  }
+  return table_(spreadsheet, name, fields);
+}
 function openPlans_(table) { return table ? table.rows.filter(r => r.state === PLAN_OPEN) : []; }
 function closePlan_(general, id, state) {
   const table = table_(general, PLAN_TAB, PLAN_FIELDS, true), plan = openPlans_(table).find(r => r.id === id);
@@ -722,12 +741,7 @@ function addPlan_(entry) {
   const general = openTitled_(GENERAL_TITLE);
   if (!rateOn_(rates_(general), entry.worker, entry.date)) fail_('У рабочего «' + entry.worker + '» нет ставки на эту дату');
   const summary = requireSub_(openObject_(entry.objectId), entry.sub);
-  if (!general.getSheetByName(PLAN_TAB)) {
-    const sheet = general.insertSheet(PLAN_TAB), headers = Object.keys(PLAN_FIELDS);
-    sheet.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold');
-    sheet.setFrozenRows(1);
-  }
-  const table = table_(general, PLAN_TAB, PLAN_FIELDS);
+  const table = ownTab_(general, PLAN_TAB, PLAN_FIELDS);
   if (!entry.force) {
     const same = openPlans_(table).filter(r => r.worker === entry.worker && r.date === entry.date);
     const total = same.reduce((s, r) => s + number_(r.hours), 0) + hours;
@@ -775,6 +789,8 @@ function workCells_(table, entry) {
   if (entry.unit !== undefined) cells.unit = entry.unit;
   if (entry.qty !== undefined) cells.qty = number_(entry.qty);
   if (entry.price !== undefined) cells.price = number_(entry.price);
+  if (entry.due) cells.due = dateSerial_(entry.due);
+  if (entry.who !== undefined) cells.who = String(entry.who).trim();
   if (cells.qty !== undefined || cells.price !== undefined) cells.sum = r => '=' + letter_(table, 'qty') + r + '*' + letter_(table, 'price') + r;
   return cells;
 }
@@ -782,7 +798,7 @@ function addWork_(entry) {
   const spreadsheet = openObject_(entry.objectId);
   requireSub_(spreadsheet, entry.sub);
   if (!String(entry.name || '').trim()) fail_('Напишите, какая работа');
-  const table = table_(spreadsheet, 'Работы', WORK_FIELDS), no = nextNumber_(table.rows);
+  const table = entry.due ? urgentTable_(spreadsheet) : table_(spreadsheet, 'Работы', WORK_FIELDS), no = nextNumber_(table.rows);
   const same = table.rows.filter(r => r.sub === entry.sub && String(r.name).trim().toLowerCase() === String(entry.name).trim().toLowerCase());
   if (same.length && !entry.force) return { duplicates: same.map(r => ({ where: 'Работы', no: '№ ' + r.no, date: '', supplier: r.sub, what: String(r.name), sum: euro_(r.sum) })) };
   const sum = letter_(table, 'sum'), done = letter_(table, 'done');
@@ -797,6 +813,87 @@ function updateWork_(entry) {
   requireSub_(spreadsheet, found[0].sub);
   setCells_(table, found[0].row, workCells_(table, entry));
   return rememberEntry_(entry.id, { ok: true, no: String(entry.no), row: found[0].row });
+}
+
+/* ---------- срочные работы и закупки ---------- */
+function urgentTable_(spreadsheet) {
+  const fields = Object.assign({}, WORK_FIELDS, URGENT_FIELDS), table = table_(spreadsheet, 'Работы', fields);
+  const missing = Object.keys(URGENT_FIELDS).filter(t => table.columns[URGENT_FIELDS[t]] === undefined);
+  if (!missing.length) return table;
+  const sheet = table.sheet, first = sheet.getLastColumn() + 1, extra = first + missing.length - 1 - sheet.getMaxColumns();
+  if (extra > 0) sheet.insertColumnsAfter(sheet.getMaxColumns(), extra);
+  sheet.getRange(table.headRow, 1).copyTo(sheet.getRange(table.headRow, first, 1, missing.length), { formatOnly: true });
+  sheet.getRange(table.headRow, first, 1, missing.length).setValues([missing]);
+  return table_(spreadsheet, 'Работы', fields);
+}
+// Сделанное отдаём ещё сутки: до конца дня отметку можно вернуть.
+function lately_() { return Utilities.formatDate(new Date(Date.now() - 86400000), Session.getScriptTimeZone(), 'yyyy-MM-dd'); }
+function urgentWorks_(spreadsheet, summary) {
+  const table = table_(spreadsheet, 'Работы', Object.assign({}, WORK_FIELDS, URGENT_FIELDS), true), since = lately_();
+  if (!table || table.columns.due === undefined) return [];
+  const closed = summary.subs.filter(s => s.status === 'закрыто').map(s => s.name);
+  return table.rows.filter(r => r.due && r.status !== 'Отменено' && closed.indexOf(r.sub) < 0 && (r.status !== 'Выполнено' || String(r.end) >= since))
+    .map(r => ({ no: r.no, sub: r.sub, name: r.name, status: r.status, done: r.done, end: r.end, due: r.due, who: r.who, moves: r.moves, why: r.why }));
+}
+function moveCells_(row, entry) {
+  const cells = { due: dateSerial_(entry.due), moves: number_(row.moves) + 1 };
+  if (String(entry.why || '').trim()) cells.why = String(entry.why).trim();
+  return cells;
+}
+// Денег и дней рабочих отметка не касается. Работу находим по номеру и названию, как в updateWork_.
+function markWork_(entry) {
+  const spreadsheet = openObject_(entry.objectId), table = urgentTable_(spreadsheet);
+  const found = table.rows.filter(r => String(r.no) === String(entry.no) && String(r.name) === String(entry.was));
+  if (found.length !== 1) fail_('Работа № ' + entry.no + ' изменилась в таблице. Обновите главную и повторите');
+  const row = found[0], sub = readSummary_(spreadsheet).subs.find(s => s.name === row.sub);
+  if (sub && sub.status === 'закрыто') fail_('«' + row.sub + '» закрыт. Откройте его на «Сводке», если нужно дописать');
+  const cells = {
+    set: () => workCells_(table, { due: entry.due, who: entry.who }),
+    done: () => ({ status: 'Выполнено', done: 1, end: dateSerial_(entry.today) }),
+    undo: () => Object.assign(workCells_(table, { status: entry.status }), { done: typeof entry.done === 'number' ? entry.done : '', end: '' }),
+    move: () => moveCells_(row, entry),
+    drop: () => ({ due: '' })
+  }[entry.act];
+  if (!cells) fail_('Неизвестная отметка, обновите приложение');
+  setCells_(table, row.row, cells());
+  return rememberEntry_(entry.id, { ok: true, no: String(entry.no), row: row.row });
+}
+function openBuys_(table) {
+  const since = lately_();
+  return table ? table.rows.filter(r => r.state === BUY_OPEN || r.state === BUY_DONE && String(r.end) >= since) : [];
+}
+function addBuy_(entry) {
+  if (!String(entry.what || '').trim()) fail_('Напишите, что купить');
+  const due = dateSerial_(entry.due), summary = requireSub_(openObject_(entry.objectId), entry.sub), table = ownTab_(openTitled_(GENERAL_TITLE), BUY_TAB, BUY_FIELDS);
+  const what = String(entry.what).trim(), same = table.rows.filter(r => r.state === BUY_OPEN && r.object === summary.title && String(r.what).trim().toLowerCase() === what.toLowerCase());
+  if (same.length && !entry.force) return { duplicates: same.map(r => ({ where: BUY_TAB, no: 'строка ' + r.row, date: r.due, supplier: r.sub, what: r.what + (r.qty ? ', ' + r.qty : ''), sum: number_(r.approx) })) };
+  const row = appendRow_(table, {
+    due: due, what: what, qty: String(entry.qty || '').trim(), object: summary.title, sub: entry.sub, approx: number_(entry.approx) || '',
+    note: String(entry.note || '').trim(), state: BUY_OPEN, id: entry.id
+  });
+  return rememberEntry_(entry.id, { ok: true, no: '', row: row });
+}
+function buyRow_(id) {
+  const table = table_(openTitled_(GENERAL_TITLE), BUY_TAB, BUY_FIELDS), row = table.rows.find(r => r.id === id);
+  if (!row) fail_('Этой закупки нет в таблице. Обновите главную');
+  return { table: table, row: row };
+}
+function markBuy_(entry) {
+  const found = buyRow_(entry.buyId);
+  const cells = {
+    done: () => ({ state: BUY_DONE, end: dateSerial_(entry.today) }),
+    undo: () => ({ state: BUY_OPEN, end: '' }),
+    move: () => moveCells_(found.row, entry),
+    drop: () => ({ state: BUY_DROPPED })
+  }[entry.act];
+  if (!cells) fail_('Неизвестная отметка, обновите приложение');
+  setCells_(found.table, found.row.row, cells());
+  return rememberEntry_(entry.id, { ok: true, no: '', row: found.row.row });
+}
+// Чек уже внесён, поэтому пропавшая строка закупки его не отменяет.
+function receiptForBuy_(id, no) {
+  const table = table_(openTitled_(GENERAL_TITLE), BUY_TAB, BUY_FIELDS, true), row = table && table.rows.find(r => r.id === id);
+  if (row) setCells_(table, row.row, { receipt: String(no) });
 }
 function setPaid_(entry) {
   const table = table_(openObject_(entry.objectId), 'Расходы', EXPENSE_FIELDS);
