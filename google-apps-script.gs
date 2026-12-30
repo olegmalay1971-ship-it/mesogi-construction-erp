@@ -345,8 +345,8 @@ const WORK_FIELDS = { '№': 'no', 'Подобъект': 'sub', 'Работа': 
 // «Далее требуется» заказчик видит под итогом, но в сумму и в «Работы» эти строки тоже не идут.
 const COST_SECTION = 'Наши расходы', LATER_SECTION = 'Далее требуется', FEE_NAME = 'Накладные и плановые расходы';
 const ESTIMATES_TAB = 'Сметы', ESTIMATE_LINES_TAB = 'Сметы, строки';
-const ESTIMATE_FIELDS = { 'ID': 'id', 'Подобъект': 'sub', 'Смета': 'title', 'Состояние': 'state', 'Цены в строках': 'basis', 'Наценка': 'markup', 'Заказчику, €': 'total', 'Условия для заказчика': 'terms', 'Примечание': 'note', 'Обновлено': 'updated' };
-const ESTIMATE_LINE_FIELDS = { 'ID сметы': 'id', 'Раздел': 'section', 'Работа': 'name', 'Ед.': 'unit', 'Кол-во': 'qty', 'Цена, €': 'price', 'Сумма, €': 'sum', 'Примечание': 'note' };
+const ESTIMATE_FIELDS = { 'ID': 'id', 'Подобъект': 'sub', 'Смета': 'title', 'Состояние': 'state', 'Цены в строках': 'basis', 'Наценка': 'markup', 'Заказчику, €': 'total', 'Условия для заказчика': 'terms', 'Примечание': 'note', 'Обновлено': 'updated', 'Расходы внесены полностью': 'costsFull' };
+const ESTIMATE_LINE_FIELDS = { 'ID сметы': 'id', 'Раздел': 'section', 'Работа': 'name', 'Ед.': 'unit', 'Кол-во': 'qty', 'Цена, €': 'price', 'Сумма, €': 'sum', 'Примечание': 'note', 'Наша себестоимость, €': 'cost' };
 const EXPENSE_FIELDS = { '№ чека': 'no', 'Дата': 'date', 'Подобъект': 'sub', 'Тип': 'type', 'Поставщик': 'supplier', 'За что': 'what', 'Сумма с НДС, €': 'sum', 'Кто платил': 'payer', 'Оплачено': 'paid', 'Откуда': 'source' };
 const DAY_FIELDS = { '№': 'no', 'Дата': 'date', 'Рабочий': 'worker', 'Подобъект': 'sub', 'Что делал': 'what', 'Дней': 'days', 'Ставка, €': 'rate', 'Сумма, €': 'sum', 'Этап': 'stage' };
 const INCOME_FIELDS = { '№': 'no', 'Дата': 'date', 'Подобъект': 'sub', 'От кого': 'from', 'За что': 'what', 'Сумма, €': 'sum', 'Откуда': 'source' };
@@ -984,7 +984,7 @@ function readEstimates_(spreadsheet) {
 }
 function estimateTable_(spreadsheet, name, fields) {
   ensureEstimateSheet_(spreadsheet, name, Object.keys(fields));
-  return table_(spreadsheet, name, fields);
+  return widerTable_(spreadsheet, name, fields, Object.keys(fields));
 }
 function summaryPlace_(spreadsheet) {
   const sheet = spreadsheet.getSheetByName('Сводка'), values = sheet.getDataRange().getValues();
@@ -1034,12 +1034,13 @@ function saveEstimate_(entry) {
   // Сначала новые строки, потом удаляем прежние: при обрыве связи повтор уберёт лишнее, а смета не пропадёт.
   appendRows_(table, lines.map(l => ({
     id: e.id, section: l.section || '', name: String(l.name).trim(), unit: l.unit || '', qty: has(l.qty) ? number_(l.qty) : '', price: has(l.price) ? number_(l.price) : '',
-    sum: r => '=IF(OR(' + qty + r + '="",' + price + r + '=""),"",' + qty + r + '*' + price + r + ')', note: l.note || ''
+    sum: r => '=IF(OR(' + qty + r + '="",' + price + r + '=""),"",' + qty + r + '*' + price + r + ')', note: l.note || '', cost: has(l.cost) ? number_(l.cost) : ''
   })));
   dropRows_(table, old);
   const columnOf = key => letter_(table, key), range = key => "'" + ESTIMATE_LINES_TAB + "'!$" + columnOf(key) + ':$' + columnOf(key);
   const cells = {
     id: e.id, sub: sub, title: e.title || sub, state: e.state, basis: e.basis, markup: markup, terms: e.terms || '', note: e.note || '', updated: new Date().toISOString(),
+    costsFull: e.costsFull === undefined ? undefined : e.costsFull === 'да' ? 'да' : '',
     total: r => '=SUMIFS(' + range('sum') + ',' + range('id') + ',' + letter_(heads, 'id') + r + ',' + range('section') + ',"<>' + COST_SECTION + '",' + range('section') + ',"<>' + LATER_SECTION + '")*(1+' + letter_(heads, 'markup') + r + ')'
   };
   if (known) setCells_(heads, known.row, cells); else appendRow_(heads, cells);
