@@ -49,13 +49,15 @@ async function load(what,fn){
  try{await fn();problem=''}catch(e){console.warn('Ledger load failed',what,e);problem=problemOf(e)}
  loading='';draw();
 }
-const loadOverview=()=>load('overview',async()=>{overview=await ask('ledgers');await cachePut('overview',overview)});
-const loadPeople=()=>load('people',async()=>{people=await ask('people');await cachePut('people',people)});
+// Ответы, полученные из Google после запуска. Копия из памяти телефона сюда не входит: зелёной она быть не должна.
+const live=new WeakSet();
+const loadOverview=()=>load('overview',async()=>{overview=await ask('ledgers');live.add(overview);await cachePut('overview',overview)});
+const loadPeople=()=>load('people',async()=>{people=await ask('people');live.add(people);await cachePut('people',people)});
 // Какие объекты загружены из таблицы после запуска, а какие загружаются сейчас: PDF из старой копии отдавать нельзя.
 const freshObjects=new Set(),busyObjects=new Set();
 async function loadObject(id){
  busyObjects.add(id);
- try{await load(id,async()=>{const data=await ask('ledger',{objectId:id});if(data.error)throw new Error(data.error);details[id]=data;freshObjects.add(id);await cachePut('object:'+id,data)})}
+ try{await load(id,async()=>{const data=await ask('ledger',{objectId:id});if(data.error)throw new Error(data.error);details[id]=data;live.add(data);freshObjects.add(id);await cachePut('object:'+id,data)})}
  finally{busyObjects.delete(id);draw()}
 }
 async function refresh(){
@@ -136,6 +138,8 @@ function draw(){
  if(field){const input=$('#'+field);input?.focus();input?.setSelectionRange(typing,typing)}
 }
 function stamp(source){return source?.updatedAt?`Данные на ${new Date(source.updatedAt).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}`:''}
+// Красная: идёт обновление. Зелёная: цифры только что пришли из Google. Нет связи или Google не ответил: обычная серая.
+const stampClass=source=>loading?'is-loading':live.has(source)&&!problem&&navigator.onLine?'is-fresh':'';
 const svgIcon=body=>`<svg viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
 const ICONS={
  pdf:svgIcon('<rect x="1.5" y="3.5" width="21" height="17" rx="3.5"/><text x="12" y="15.3" text-anchor="middle">PDF</text>'),
@@ -143,7 +147,7 @@ const ICONS={
  refresh:svgIcon('<path d="M20 11a8 8 0 0 0-14.3-4L3.5 9.5M3.5 4.5v5h5M4 13a8 8 0 0 0 14.3 4l2.2-2.5M20.5 19.5v-5h-5"/>'),
 };
 const iconLabel=text=>`title="${text}" aria-label="${text}"`;
-function head(title,source,extra=''){return `<div class="lg-head"><div><h1>${esc(title)}</h1><div class="meta">${loading?'Обновляю…':esc(stamp(source))}</div></div><div class="actions">${extra}<button class="secondary lg-icon" data-do="refresh" ${iconLabel('Обновить')} ${loading?'disabled':''}>${ICONS.refresh}</button></div></div>`}
+function head(title,source,extra=''){return `<div class="lg-head"><div><h1>${esc(title)}</h1><div class="meta lg-stamp ${stampClass(source)}">${loading?'Обновляю…':esc(stamp(source))}</div></div><div class="actions">${extra}<button class="secondary lg-icon" data-do="refresh" ${iconLabel('Обновить')} ${loading?'disabled':''}>${ICONS.refresh}</button></div></div>`}
 function notice(){
  if(!connected())return '<div class="lg-note">Google Таблицы не подключены. <button data-do="settings">Открыть настройки</button></div>';
  if(problem==='bad-code')return '<div class="lg-note lg-note-red"><b>Код неверный.</b> Google не пускает к таблицам. <button data-do="settings">Ввести код заново</button></div>';
